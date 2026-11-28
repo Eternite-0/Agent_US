@@ -2813,13 +2813,18 @@ async function runDshHeadlessArm({
   const runUser = String(baseEnv.DSH_RUN_USER ?? '').trim();
   const runUserHome = String(baseEnv.DSH_RUN_HOME ?? (runUser ? `/home/${runUser}` : homedir()));
   if (runUser) {
-    for (const target of [dshHome, workspaceRoot, shimBinDir]) {
-      const access = spawnSync('chmod', ['-R', 'a+rwX', resolve(target)], {
+    const permissionTargets = [
+      { path: dshHome, mode: 'a+rX' },
+      { path: workspaceRoot, mode: 'a+rwX' },
+      { path: shimBinDir, mode: 'a+rX' },
+    ];
+    for (const target of permissionTargets) {
+      const access = spawnSync('chmod', ['-R', target.mode, resolve(target.path)], {
         encoding: 'utf8',
         windowsHide: true,
       });
       if (access.error || access.status !== 0) {
-        throw new Error(`Cannot grant isolated DSH user access to ${target}: ${access.stderr || access.error?.message || `chmod exited ${access.status}`}`);
+        throw new Error(`Cannot grant isolated DSH user access to ${target.path}: ${access.stderr || access.error?.message || `chmod exited ${access.status}`}`);
       }
     }
   }
@@ -2872,6 +2877,9 @@ async function runDshHeadlessArm({
     '  disabled: true',
     '- id: plugin-manager',
     '  disabled: true',
+    '- id: agent-preset-registry',
+    '  config:',
+    `    default: ${normArm === 'dsh_aci' ? 'standard-aci' : 'standard'}`,
     '',
   ].join('\n');
   writeFileSync(join(profileDir, 'cordis.patch.yml'), profilePatch, {
@@ -2902,6 +2910,7 @@ async function runDshHeadlessArm({
     DSH_HOME: resolve(runHome),
     DSH_PERMISSION_MODE: 'workspace-write',
     SWEBENCH_MODEL: targetModel,
+    SWEBENCH_MAX_STEPS: String(Math.max(1, Number(opts.maxSteps) || 60)),
     SWEBENCH_DSH_API: api,
     SWEBENCH_DSH_ENDPOINT: endpoint,
     SWEBENCH_PROXY_API_KEY: PLACEHOLDER_PROXY_KEY,
@@ -2930,7 +2939,9 @@ async function runDshHeadlessArm({
     maxSteps: opts.maxSteps,
     containerWorkdir: '/testbed',
   });
+  const stepBudgetMarker = join(runHome, 'swebench-step-budget-exceeded.json');
   let res;
+  let stepBudgetRecord = null;
   try {
     res = await spawnExternalCliWithTimeout({
       bin: launchBin,
@@ -2942,6 +2953,11 @@ async function runDshHeadlessArm({
       stdinText: prompt,
       installHint: 'Install the pinned @deepseek-ai/dsh CLI version and prepare DSH_HOME_RAW / DSH_HOME_ACI profiles in the GitHub Actions workflow.',
     });
+    try {
+      stepBudgetRecord = JSON.parse(readFileSync(stepBudgetMarker, 'utf8'));
+    } catch {
+      stepBudgetRecord = null;
+    }
   } finally {
     safeRmRf(runHome);
   }
@@ -2960,11 +2976,14 @@ async function runDshHeadlessArm({
   const final = [...events].reverse().find(event => event?.type === 'final') ?? null;
   const steps = events.filter(event => event?.type === 'status' && event.phase === 'step_start').length;
   const toolCallsCount = events.filter(event => event?.type === 'tool_call').length;
-  const stepBudgetExceeded = steps > Math.max(1, Number(opts.maxSteps) || 60);
-  const completed = !res.timedOut && res.exitCode === 0 && final?.reason?.kind === 'completed';
+  const maxSteps = Math.max(1, Number(opts.maxSteps) || 60);
+  const stepBudgetExceeded = stepBudgetRecord !== null || steps > maxSteps;
+  const completed = !res.timedOut && res.exitCode === 0 && final?.reason?.kind === 'completed' && !stepBudgetExceeded;
 
   let error = null;
-  if (res.timedOut) {
+  if (stepBudgetExceeded) {
+    error = `DSH Headless exceeded maxSteps=${maxSteps} at step ${stepBudgetRecord?.attemptedStep ?? steps + 1}`;
+  } else if (res.timedOut) {
     error = `DSH Headless timed out after ${timeoutMs}ms`;
   } else if (res.exitCode !== 0) {
     error = `DSH Headless exited with code ${res.exitCode}: ${summarizeCliFailureOutput(res.stderr, res.stdout, 1200)}`;
