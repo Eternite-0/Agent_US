@@ -468,7 +468,7 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
 
     assert.match(prompt, /django__django-12345/);
     assert.match(prompt, /Fix the regression in the parser/);
-    assert.match(prompt, /python -m pytest tests\\/test_parser\\.py/);
+    assert.match(prompt, /python -m pytest tests\/test_parser\.py/);
     assert.match(prompt, /mounted at \/testbed inside the isolated SWE-bench Docker testbed/);
     assert.match(prompt, /17 steps/);
     assert.match(prompt, /leave the patch uncommitted/);
