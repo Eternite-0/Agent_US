@@ -2868,6 +2868,11 @@ async function runDshHeadlessArm({
   const hasAciPlugin = Object.hasOwn(dependencies, 'dsh-plugin-aci');
   const profilePatchPath = join(profileDir, 'cordis.patch.yml');
   const installedProfilePatch = existsSync(profilePatchPath) ? readFileSync(profilePatchPath, 'utf8') : '';
+  if (!/dsh-swebench-step-budget/u.test(installedProfilePatch)) {
+    const fatal = new Error(`${homeKey} profile did not compose the shared dsh-swebench-step-budget bundle row`);
+    fatal.isFatalConfigError = true;
+    throw fatal;
+  }
   const hasAciGovernance = /\baci-governance\b/u.test(installedProfilePatch);
   const disablesNativeCompaction = /- id: compaction-basic\s+disabled: true/u.test(installedProfilePatch);
   const disablesNativePruner = /- id: tool-result-pruner\s+disabled: true/u.test(installedProfilePatch);
