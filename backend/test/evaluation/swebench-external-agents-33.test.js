@@ -527,10 +527,11 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
     const fakeDsh = join(tmpRoot, 'fake-dsh.mjs');
     writeFileSync(fakeDsh, [
       'import { copyFileSync } from "node:fs";',
+      'import { join } from "node:path";',
       'const args = process.argv.slice(2);',
       'const patchIndex = args.indexOf("--patch");',
-      'if (patchIndex < 0 || !process.env.DSH_CAPTURE_PATCH) process.exitCode = 8;',
-      'else copyFileSync(args[patchIndex + 1], process.env.DSH_CAPTURE_PATCH);',
+      'if (patchIndex < 0 || !process.env.DSH_HOME) process.exitCode = 8;',
+      'else copyFileSync(args[patchIndex + 1], join(process.cwd(), process.env.DSH_HOME.includes("dsh_aci") ? "aci-dynamic-overlay.yml" : "raw-dynamic-overlay.yml"));',
       'let prompt = "";',
       'for await (const chunk of process.stdin) prompt += chunk.toString("utf8");',
       'const events = [',
@@ -552,8 +553,8 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
       DSH_RUN_HOME: '',
       DSH_VERSION: '0.2.3-alpha.3',
     };
-    const rawDynamicPatchPath = join(tmpRoot, 'raw-dynamic-overlay.yml');
-    const aciDynamicPatchPath = join(tmpRoot, 'aci-dynamic-overlay.yml');
+    const rawDynamicPatchPath = join(repoDir, 'raw-dynamic-overlay.yml');
+    const aciDynamicPatchPath = join(repoDir, 'aci-dynamic-overlay.yml');
     const liveConfig = {
       apiKey: 'sk-dsh-test',
       endpoint: 'http://127.0.0.1:9/v1',
@@ -577,12 +578,12 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
     const raw = await runExternalSweBenchArm({
       arm: 'dsh_original',
       ...common,
-      runtimeDeps: { dshBin: fakeDsh, env: { ...env, DSH_CAPTURE_PATCH: rawDynamicPatchPath } },
+      runtimeDeps: { dshBin: fakeDsh, env },
     });
     const aci = await runExternalSweBenchArm({
       arm: 'dsh_aci',
       ...common,
-      runtimeDeps: { dshBin: fakeDsh, env: { ...env, DSH_CAPTURE_PATCH: aciDynamicPatchPath } },
+      runtimeDeps: { dshBin: fakeDsh, env },
     });
 
     assert.equal(raw.status, 'completed');
