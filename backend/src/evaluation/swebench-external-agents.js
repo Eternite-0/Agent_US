@@ -2882,6 +2882,11 @@ async function runDshHeadlessArm({
     '  disabled: true',
     '- id: plugin-manager',
     '  disabled: true',
+    ...(normArm === 'dsh_aci' ? [
+      '- id: aci-governance',
+      '  config:',
+      '    mode: auto',
+    ] : []),
     '',
   ].join('\n');
   writeFileSync(join(profileDir, 'cordis.patch.yml'), profilePatch, {
