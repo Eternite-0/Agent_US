@@ -613,16 +613,16 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
     assert.match(rawPatch, /swebench-step-budget/);
     assert.doesNotMatch(rawPatch, /aci-governance|dsh-plugin-aci/);
     assert.match(aciPatch, /aci-governance/);
-    assert.match(aciPatch, /- id: compaction-basic\\s+disabled: true/);
-    assert.match(aciPatch, /- id: tool-result-pruner\\s+disabled: true/);
+    assert.match(aciPatch, /- id: compaction-basic\s+disabled: true/);
+    assert.match(aciPatch, /- id: tool-result-pruner\s+disabled: true/);
     assert.match(aciPatch, /swebench-step-budget/);
     for (const overlay of [rawDynamicPatch, aciDynamicPatch]) {
       assert.match(overlay, /- insert:/);
-      assert.match(overlay, /@deepseek-ai\\/dsh-llm-pi-ai\\/provider/);
+      assert.match(overlay, /@deepseek-ai\/dsh-llm-pi-ai\/provider/);
       assert.match(overlay, /provider: swebench/);
       assert.match(overlay, /SWEBENCH_DSH_ENDPOINT/);
-      assert.match(overlay, /@deepseek-ai\\/dsh-bash-local/);
-      assert.match(overlay, /- id: bash-sandbox\\s+disabled: true/);
+      assert.match(overlay, /@deepseek-ai\/dsh-bash-local/);
+      assert.match(overlay, /- id: bash-sandbox\s+disabled: true/);
       assert.doesNotMatch(overlay, /aci-governance|compaction-basic|tool-result-pruner/);
     }
     assert.equal(buildDshSweBenchPatch(), rawDynamicPatch);
