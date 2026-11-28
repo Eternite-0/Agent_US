@@ -4,7 +4,8 @@ import { join } from 'node:path';
 export const name = 'dsh-swebench-step-budget';
 
 export function createStepBudgetListener({ maxSteps = 60, onExceeded = () => {} } = {}) {
-  const limit = Math.max(1, Math.trunc(Number(maxSteps) || 60));
+  const requestedLimit = Number(maxSteps);
+  const limit = Number.isSafeInteger(requestedLimit) && requestedLimit > 0 ? requestedLimit : 60;
   let marked = false;
 
   return (payload, next) => {
