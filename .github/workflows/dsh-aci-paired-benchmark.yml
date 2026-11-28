@@ -267,22 +267,26 @@ jobs:
             echo "::error::The shared hard step-budget plugin is missing from one DSH profile"
             exit 1
           fi
-          if ! grep -A2 -E '^- id: compaction-basic$' "$RUNNER_TEMP/dsh-aci-config.yml" | grep -q 'disabled: true'; then
-            echo "::error::DSH + ACI must disable native compaction-basic"
-            exit 1
-          fi
-          if ! grep -A2 -E '^- id: tool-result-pruner$' "$RUNNER_TEMP/dsh-aci-config.yml" | grep -q 'disabled: true'; then
-            echo "::error::DSH + ACI must disable native tool-result-pruner"
-            exit 1
-          fi
-          if grep -A2 -E '^- id: compaction-basic$' "$RUNNER_TEMP/dsh-original-config.yml" | grep -q 'disabled: true'; then
-            echo "::error::Original DSH baseline must retain native compaction-basic"
-            exit 1
-          fi
-          if grep -A2 -E '^- id: tool-result-pruner$' "$RUNNER_TEMP/dsh-original-config.yml" | grep -q 'disabled: true'; then
-            echo "::error::Original DSH baseline must retain native tool-result-pruner"
-            exit 1
-          fi
+          profile_row_disabled() {
+            local profile_file="$1"
+            local row_id="$2"
+            awk -v id="$row_id" '
+              $0 == "- id: " id { in_row=1; next }
+              /^- id:/ { in_row=0 }
+              in_row && /^[[:space:]]+disabled:[[:space:]]*true([[:space:]]|$)/ { found=1 }
+              END { exit !found }
+            ' "$profile_file"
+          }
+          for ROW_ID in compaction-basic tool-result-pruner; do
+            if ! profile_row_disabled "$RUNNER_TEMP/dsh-aci-config.yml" "$ROW_ID"; then
+              echo "::error::DSH + ACI must disable native $ROW_ID"
+              exit 1
+            fi
+            if profile_row_disabled "$RUNNER_TEMP/dsh-original-config.yml" "$ROW_ID"; then
+              echo "::error::Original DSH baseline must retain native $ROW_ID"
+              exit 1
+            fi
+          done
 
           # Validate the exact per-run overlay used by the DSH launcher before any task starts.
           SWEBENCH_MODEL="$INPUT_MODEL" SWEBENCH_DSH_API=openai-completions SWEBENCH_DSH_ENDPOINT=http://127.0.0.1:9/v1 SWEBENCH_PROXY_API_KEY=sk-preflight node --input-type=module <<'EOF'
@@ -396,14 +400,14 @@ jobs:
           cp "$RUNNER_TEMP/aci-plugin.sha256" "$EVIDENCE_DIR/" 2>/dev/null || true
           printf '%s\n' "$DSH_VERSION" > "$EVIDENCE_DIR/dsh-version.txt"
           printf '%s\n' "$DSH_ACI_COMMIT" > "$EVIDENCE_DIR/aci-plugin-commit.txt"
-          if [ -f "$DSH_HOME_RAW/profiles/headless/cordis.patch.yml" ]; then
+          if [ -n "${DSH_HOME_RAW:-}" ] && [ -f "$DSH_HOME_RAW/profiles/headless/cordis.patch.yml" ]; then
             cp "$DSH_HOME_RAW/profiles/headless/cordis.patch.yml" "$EVIDENCE_DIR/dsh-original-profile-patch.yml"
           fi
-          if [ -f "$DSH_HOME_ACI/profiles/headless/cordis.patch.yml" ]; then
+          if [ -n "${DSH_HOME_ACI:-}" ] && [ -f "$DSH_HOME_ACI/profiles/headless/cordis.patch.yml" ]; then
             cp "$DSH_HOME_ACI/profiles/headless/cordis.patch.yml" "$EVIDENCE_DIR/dsh-aci-profile-patch.yml"
           fi
-          cp "$DSH_HOME_RAW/profiles/headless/package.json" "$EVIDENCE_DIR/dsh-original-package.json" 2>/dev/null || true
-          cp "$DSH_HOME_ACI/profiles/headless/package.json" "$EVIDENCE_DIR/dsh-aci-package.json" 2>/dev/null || true
+          if [ -n "${DSH_HOME_RAW:-}" ]; then cp "$DSH_HOME_RAW/profiles/headless/package.json" "$EVIDENCE_DIR/dsh-original-package.json" 2>/dev/null || true; fi
+          if [ -n "${DSH_HOME_ACI:-}" ]; then cp "$DSH_HOME_ACI/profiles/headless/package.json" "$EVIDENCE_DIR/dsh-aci-package.json" 2>/dev/null || true; fi
 
       - name: Upload shard output artifact
         if: always()
@@ -417,7 +421,7 @@ jobs:
   merge-and-publish:
     name: Merge paired results and publish evidence
     needs: [prepare-matrix, run-shard]
-    if: always() && needs.prepare-matrix.result == 'success'
+    if: always() && needs.prepare-matrix.result == 'success' && needs.run-shard.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
