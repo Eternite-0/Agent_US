@@ -17,6 +17,7 @@ import { after, describe, test } from 'node:test';
 import {
   EXTERNAL_SWEBENCH_ARMS,
   SweBenchMeteringProxy,
+  buildDshSweBenchPrompt,
   convertResponsesRequestToChatCompletions,
   createTestbedShimBinDir,
   deriveUpstreamEndpoints,
@@ -422,10 +423,12 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
   });
 
   test('deriveUpstreamEndpoints & arm registry validate all external arms', () => {
-    assert.deepEqual([...EXTERNAL_SWEBENCH_ARMS], ['claude_code', 'codex_cli', 'mini_swe_agent']);
+    assert.deepEqual([...EXTERNAL_SWEBENCH_ARMS], ['claude_code', 'codex_cli', 'mini_swe_agent', 'dsh_original', 'dsh_aci']);
     assert.equal(isExternalSweBenchArm('claude_code'), true);
     assert.equal(isExternalSweBenchArm('codex_cli'), true);
     assert.equal(isExternalSweBenchArm('mini_swe_agent'), true);
+    assert.equal(isExternalSweBenchArm('dsh_original'), true);
+    assert.equal(isExternalSweBenchArm('dsh_aci'), true);
     assert.equal(isExternalSweBenchArm('full_aci'), false);
     for (const arm of EXTERNAL_SWEBENCH_ARMS) {
       assert.equal(VALID_SWEBENCH_ARMS.has(arm), true);
@@ -450,6 +453,122 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
 
     const p5 = deriveUpstreamEndpoints('https://api.anthropic.com/v1/messages');
     assert.equal(p5.anthropicMessagesUrl, 'https://api.anthropic.com/v1/messages');
+  });
+
+  test('DSH prompt states the isolated testbed contract and exact step budget', () => {
+    const prompt = buildDshSweBenchPrompt({
+      repo: 'django/django',
+      instance_id: 'django__django-12345',
+      base_commit: 'abc123',
+      problem_statement: 'Fix the regression in the parser.',
+      hints_text: 'Keep the public API unchanged.',
+      test_cmd: 'python -m pytest tests/test_parser.py',
+    }, { maxSteps: 17, containerWorkdir: '/testbed' });
+
+    assert.match(prompt, /django__django-12345/);
+    assert.match(prompt, /Fix the regression in the parser/);
+    assert.match(prompt, /python -m pytest tests\\/test_parser\\.py/);
+    assert.match(prompt, /mounted at \/testbed inside the isolated SWE-bench Docker testbed/);
+    assert.match(prompt, /17 steps/);
+    assert.match(prompt, /leave the patch uncommitted/);
+  });
+
+  test('native DSH arms use separate raw and ACI profiles with explicit preset selection', async () => {
+    const tmpRoot = trackTmp(makeRealTempDir('agent-us-dsh-paired-'));
+    const repoDir = join(tmpRoot, 'repo');
+    mkdirSync(repoDir, { recursive: true });
+    createTempPythonRepo(repoDir, 'dsh-paired');
+
+    const rawHome = join(tmpRoot, 'dsh-raw');
+    const aciHome = join(tmpRoot, 'dsh-aci');
+    const rawProfile = join(rawHome, 'profiles', 'headless');
+    const aciProfile = join(aciHome, 'profiles', 'headless');
+    mkdirSync(rawProfile, { recursive: true });
+    mkdirSync(aciProfile, { recursive: true });
+    writeFileSync(join(rawProfile, 'package.json'), JSON.stringify({
+      name: 'headless',
+      version: '0.0.0',
+      dependencies: { 'dsh-swebench-step-budget': 'file:../../../../repo/backend/scripts/dsh-swebench-step-budget' },
+    }, null, 2), 'utf8');
+    writeFileSync(join(aciProfile, 'package.json'), JSON.stringify({
+      name: 'headless',
+      version: '0.0.0',
+      dependencies: {
+        'dsh-swebench-step-budget': 'file:../../../../repo/backend/scripts/dsh-swebench-step-budget',
+        'dsh-plugin-aci': 'git+https://github.com/Eternite-0/dsh-plugin-aci.git#b58e3d92071e791d064612396c1f502afb8845a6',
+      },
+    }, null, 2), 'utf8');
+
+    const fakeDsh = join(tmpRoot, 'fake-dsh.mjs');
+    writeFileSync(fakeDsh, [
+      'let prompt = "";',
+      'for await (const chunk of process.stdin) prompt += chunk.toString("utf8");',
+      'const events = [',
+      '  { type: "session", sessionId: "dsh-fake-session" },',
+      '  { type: "status", phase: "step_start", turn: 1, step: 1 },',
+      '  { type: "tool_call", callId: "fake-call-1", tool: "read", input: { file_path: "pkg/calc.py" } },',
+      '  { type: "final", sessionId: "dsh-fake-session", reason: { kind: "completed" }, text: "done" },',
+      '];',
+      'if (!prompt.includes("DSH Headless execution contract")) process.exitCode = 7;',
+      'process.stdout.write(events.map((event) => JSON.stringify(event)).join("\\n") + "\\n");',
+      '',
+    ].join('\n'), 'utf8');
+
+    const env = {
+      ...process.env,
+      DSH_HOME_RAW: rawHome,
+      DSH_HOME_ACI: aciHome,
+      DSH_RUN_USER: '',
+      DSH_RUN_HOME: '',
+      DSH_VERSION: '0.2.3-alpha.3',
+    };
+    const liveConfig = {
+      apiKey: 'sk-dsh-test',
+      endpoint: 'http://127.0.0.1:9/v1',
+      protocol: 'openai',
+      model: 'deepseek-v4.1-flash',
+    };
+    const common = {
+      instance: {
+        instance_id: 'django__django-12345',
+        repo: 'django/django',
+        base_commit: 'HEAD',
+        problem_statement: 'Fix the parser regression.',
+        test_cmd: 'python -m pytest tests/test_parser.py',
+      },
+      workspaceRoot: repoDir,
+      opts: { model: 'deepseek-v4.1-flash', maxSteps: 4, turnTimeoutMs: 10_000 },
+      liveConfig,
+      runtimeDeps: { dshBin: fakeDsh, env },
+    };
+
+    const raw = await runExternalSweBenchArm({ arm: 'dsh_original', ...common });
+    const aci = await runExternalSweBenchArm({ arm: 'dsh_aci', ...common });
+
+    assert.equal(raw.status, 'completed');
+    assert.equal(aci.status, 'completed');
+    assert.equal(raw.aciEnabled, false);
+    assert.equal(aci.aciEnabled, true);
+    assert.equal(raw.runtime, 'deepseek-harness-headless');
+    assert.equal(aci.runtime, 'deepseek-harness-headless');
+    assert.equal(raw.dshVersion, '0.2.3-alpha.3');
+    assert.equal(aci.dshVersion, '0.2.3-alpha.3');
+    assert.equal(raw.sessionId, 'dsh-fake-session');
+    assert.equal(aci.sessionId, 'dsh-fake-session');
+    assert.equal(raw.metrics.steps, 1);
+    assert.equal(aci.metrics.steps, 1);
+    assert.equal(raw.toolCallsCount, 1);
+    assert.equal(aci.toolCallsCount, 1);
+    assert.equal(raw.stepBudgetExceeded, false);
+    assert.equal(aci.stepBudgetExceeded, false);
+
+    const rawPatch = readFileSync(join(rawProfile, 'cordis.patch.yml'), 'utf8');
+    const aciPatch = readFileSync(join(aciProfile, 'cordis.patch.yml'), 'utf8');
+    assert.match(rawPatch, /default: standard/);
+    assert.doesNotMatch(rawPatch, /default: standard-aci/);
+    assert.match(aciPatch, /default: standard-aci/);
+    assert.match(aciPatch, /provider: swebench/);
+    assert.match(aciPatch, /SWEBENCH_DSH_ENDPOINT/);
   });
 
   test('SweBenchMeteringProxy locks model, forwards auth, handles count_tokens, and meters SSE + JSON tokens across both protocols + /v1/responses', async () => {
