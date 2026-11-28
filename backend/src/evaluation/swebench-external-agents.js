@@ -1,12 +1,12 @@
 import { spawn, spawnSync } from 'node:child_process';
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
-  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:http';
@@ -2941,12 +2941,18 @@ async function runDshHeadlessArm({
   const api = liveConfig?.protocol === 'anthropic' ? 'anthropic-messages' : 'openai-completions';
   const endpoint = api === 'anthropic-messages' ? proxy.anthropicBaseUrl : proxy.openaiBaseUrl;
 
-  // Each task gets a fresh DSH_HOME (sessions + ACI artifact store); only the immutable
-  // installed profile tree is shared within this shard.
+  // Each task gets a fresh, writable DSH_HOME (sessions + ACI artifact store).
+  // Copy the installed profile rather than symlinking it: DSH Headless bootstraps
+  // and may create files under profiles/headless. The isolated worker user must not
+  // need write access to the shared, immutable installed profile tree.
   const runHome = mkdtempSync(join(tmpdir(), `dsh-headless-${normArm}-`));
   const runProfilesDir = join(runHome, 'profiles');
   mkdirSync(runProfilesDir, { recursive: true });
-  symlinkSync(profileDir, join(runProfilesDir, 'headless'), process.platform === 'win32' ? 'junction' : 'dir');
+  cpSync(profileDir, join(runProfilesDir, 'headless'), {
+    recursive: true,
+    dereference: true,
+    preserveTimestamps: true,
+  });
   const patchPath = join(runHome, 'swebench-dsh-overlay.yml');
   writeFileSync(patchPath, buildDshSweBenchPatch(), { encoding: 'utf8', mode: 0o644 });
   if (runUser) {
