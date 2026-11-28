@@ -1,2 +1,2 @@
 mode=preflight
-Capture bounded, redacted reference-only diagnostics for the Sphinx regression, without any model requests.
+Check unmodified Sphinx 8721 targets in independent pytest sessions, using the same official reference gate.

@@ -1050,11 +1050,12 @@ export function buildSweBenchEvalCommands(instance) {
     };
   }
 
-  const commands = chunkCommands(
-    'pytest -rA --tb=short',
-    allTargets,
-    MAX_TARGETS_PER_PYTEST_CMD,
-  );
+  // Sphinx 8721's EPUB tests use the same session-scoped fixture build tree
+  // with opposite settings. Isolate the pytest processes (fresh temp roots)
+  // while keeping every published test and every assertion unchanged.
+  const pytestBatchSize = repo === 'sphinx-doc/sphinx' && instance?.instance_id === 'sphinx-doc__sphinx-8721'
+    ? 1 : MAX_TARGETS_PER_PYTEST_CMD;
+  const commands = chunkCommands('pytest -rA --tb=short', allTargets, pytestBatchSize);
   return {
     framework: 'pytest',
     commands,

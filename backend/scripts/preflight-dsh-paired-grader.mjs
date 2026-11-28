@@ -36,7 +36,8 @@ try {
       ...opts,
       onFailedTestOutput(id, output) {
         // This is opt-in and used only with published references, never model output.
-        diagnostics.set(id, redactSecrets(String(output)).slice(-10000));
+        const clean = redactSecrets(String(output));
+        diagnostics.set(id, clean.length > 10000 ? clean.slice(0, 6500) + '\n[output truncated]\n' + clean.slice(-3500) : clean);
       },
     }),
   });

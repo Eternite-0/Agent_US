@@ -454,6 +454,19 @@ describe('SWE-bench Dataset Fetcher, Stratified Sampler & Evaluator (WP4 + WP5)'
     ]);
   });
 
+  test('Sphinx 8721 runs all four targets in fresh pytest processes', () => {
+    const row = { repo: 'sphinx-doc/sphinx', instance_id: 'sphinx-doc__sphinx-8721',
+      FAIL_TO_PASS: ['tests/test_ext_viewcode.py::test_viewcode_epub_default'],
+      PASS_TO_PASS: ['tests/test_ext_viewcode.py::test_viewcode_epub_enabled',
+        'tests/test_ext_viewcode.py::test_linkcode', 'tests/test_ext_viewcode.py::test_local_source_files'] };
+    const result = buildSweBenchEvalCommands(row);
+    assert.deepEqual(result.commands, [...row.FAIL_TO_PASS, ...row.PASS_TO_PASS]
+      .map(name => `pytest -rA --tb=short '${name}'`));
+    assert.deepEqual(result.failToPassTargets, row.FAIL_TO_PASS);
+    assert.deepEqual(result.passToPassTargets, row.PASS_TO_PASS);
+    assert.equal(buildSweBenchEvalCommands({ ...row, instance_id: 'sphinx-doc__sphinx-8035' }).commands.length, 1);
+  });
+
   test('parseEvalTestResults parses pytest -rA, Django/unittest verbose, and SymPy bin/test outputs accurately', () => {
     // 1. Pytest -rA exact + stripped params + unique method matching
     const pytestOut = [
