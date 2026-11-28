@@ -553,6 +553,8 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
     assert.equal(aci.runtime, 'deepseek-harness-headless');
     assert.equal(raw.dshVersion, '0.2.3-alpha.3');
     assert.equal(aci.dshVersion, '0.2.3-alpha.3');
+    assert.equal(raw.agentPreset, 'standard');
+    assert.equal(aci.agentPreset, 'standard-aci');
     assert.equal(raw.sessionId, 'dsh-fake-session');
     assert.equal(aci.sessionId, 'dsh-fake-session');
     assert.equal(raw.metrics.steps, 1);
