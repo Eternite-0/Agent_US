@@ -17,6 +17,7 @@ import { after, describe, test } from 'node:test';
 import {
   EXTERNAL_SWEBENCH_ARMS,
   SweBenchMeteringProxy,
+  buildDshSweBenchPatch,
   buildDshSweBenchPrompt,
   convertResponsesRequestToChatCompletions,
   createTestbedShimBinDir,
@@ -473,7 +474,7 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
     assert.match(prompt, /leave the patch uncommitted/);
   });
 
-  test('native DSH arms use separate raw and ACI profiles with explicit preset selection', async () => {
+  test('native DSH arms preserve isolated raw/ACI profiles and use a per-run overlay', async () => {
     const tmpRoot = trackTmp(makeRealTempDir('agent-us-dsh-paired-'));
     const repoDir = join(tmpRoot, 'repo');
     mkdirSync(repoDir, { recursive: true });
@@ -488,19 +489,48 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
     writeFileSync(join(rawProfile, 'package.json'), JSON.stringify({
       name: 'headless',
       version: '0.0.0',
-      dependencies: { 'dsh-swebench-step-budget': 'file:../../../../repo/backend/scripts/dsh-swebench-step-budget' },
+      dependencies: {
+        'dsh-swebench-step-budget': 'file:../../../../repo/backend/scripts/dsh-swebench-step-budget',
+        '@deepseek-ai/dsh-bash-local': '0.2.3-alpha.3',
+      },
     }, null, 2), 'utf8');
+    const rawProfilePatch = [
+      '- insert:',
+      '    - id: swebench-step-budget',
+      "      name: 'dsh-swebench-step-budget'",
+      '',
+    ].join('\\n');
+    writeFileSync(join(rawProfile, 'cordis.patch.yml'), rawProfilePatch, 'utf8');
     writeFileSync(join(aciProfile, 'package.json'), JSON.stringify({
       name: 'headless',
       version: '0.0.0',
       dependencies: {
         'dsh-swebench-step-budget': 'file:../../../../repo/backend/scripts/dsh-swebench-step-budget',
-        'dsh-plugin-aci': 'git+https://github.com/Eternite-0/dsh-plugin-aci.git#b58e3d92071e791d064612396c1f502afb8845a6',
+        '@deepseek-ai/dsh-bash-local': '0.2.3-alpha.3',
+        'dsh-plugin-aci': 'https://github.com/Eternite-0/dsh-plugin-aci/releases/download/v0.1.0/dsh-plugin-aci-0.1.0.tgz',
       },
     }, null, 2), 'utf8');
+    const aciProfilePatch = [
+      '- id: compaction-basic',
+      '  disabled: true',
+      '- id: tool-result-pruner',
+      '  disabled: true',
+      '- insert:',
+      '    - id: aci-governance',
+      "      name: 'dsh-plugin-aci'",
+      '    - id: swebench-step-budget',
+      "      name: 'dsh-swebench-step-budget'",
+      '',
+    ].join('\\n');
+    writeFileSync(join(aciProfile, 'cordis.patch.yml'), aciProfilePatch, 'utf8');
 
     const fakeDsh = join(tmpRoot, 'fake-dsh.mjs');
     writeFileSync(fakeDsh, [
+      'import { copyFileSync } from "node:fs";',
+      'const args = process.argv.slice(2);',
+      'const patchIndex = args.indexOf("--patch");',
+      'if (patchIndex < 0 || !process.env.DSH_CAPTURE_PATCH) process.exitCode = 8;',
+      'else copyFileSync(args[patchIndex + 1], process.env.DSH_CAPTURE_PATCH);',
       'let prompt = "";',
       'for await (const chunk of process.stdin) prompt += chunk.toString("utf8");',
       'const events = [',
@@ -522,6 +552,8 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
       DSH_RUN_HOME: '',
       DSH_VERSION: '0.2.3-alpha.3',
     };
+    const rawDynamicPatchPath = join(tmpRoot, 'raw-dynamic-overlay.yml');
+    const aciDynamicPatchPath = join(tmpRoot, 'aci-dynamic-overlay.yml');
     const liveConfig = {
       apiKey: 'sk-dsh-test',
       endpoint: 'http://127.0.0.1:9/v1',
@@ -542,8 +574,16 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
       runtimeDeps: { dshBin: fakeDsh, env },
     };
 
-    const raw = await runExternalSweBenchArm({ arm: 'dsh_original', ...common });
-    const aci = await runExternalSweBenchArm({ arm: 'dsh_aci', ...common });
+    const raw = await runExternalSweBenchArm({
+      arm: 'dsh_original',
+      ...common,
+      runtimeDeps: { dshBin: fakeDsh, env: { ...env, DSH_CAPTURE_PATCH: rawDynamicPatchPath } },
+    });
+    const aci = await runExternalSweBenchArm({
+      arm: 'dsh_aci',
+      ...common,
+      runtimeDeps: { dshBin: fakeDsh, env: { ...env, DSH_CAPTURE_PATCH: aciDynamicPatchPath } },
+    });
 
     assert.equal(raw.status, 'completed');
     assert.equal(aci.status, 'completed');
@@ -568,13 +608,24 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
 
     const rawPatch = readFileSync(join(rawProfile, 'cordis.patch.yml'), 'utf8');
     const aciPatch = readFileSync(join(aciProfile, 'cordis.patch.yml'), 'utf8');
-    assert.match(rawPatch, /default: standard/);
-    assert.doesNotMatch(rawPatch, /default: standard-aci/);
-    assert.match(aciPatch, /default: standard-aci/);
-    assert.match(aciPatch, /provider: swebench/);
-    assert.match(aciPatch, /SWEBENCH_DSH_ENDPOINT/);
-    assert.match(aciPatch, /mode: auto/);
-    assert.doesNotMatch(rawPatch, /aci-governance/);
+    const rawDynamicPatch = readFileSync(rawDynamicPatchPath, 'utf8');
+    const aciDynamicPatch = readFileSync(aciDynamicPatchPath, 'utf8');
+    assert.match(rawPatch, /swebench-step-budget/);
+    assert.doesNotMatch(rawPatch, /aci-governance|dsh-plugin-aci/);
+    assert.match(aciPatch, /aci-governance/);
+    assert.match(aciPatch, /- id: compaction-basic\\s+disabled: true/);
+    assert.match(aciPatch, /- id: tool-result-pruner\\s+disabled: true/);
+    assert.match(aciPatch, /swebench-step-budget/);
+    for (const overlay of [rawDynamicPatch, aciDynamicPatch]) {
+      assert.match(overlay, /- insert:/);
+      assert.match(overlay, /@deepseek-ai\\/dsh-llm-pi-ai\\/provider/);
+      assert.match(overlay, /provider: swebench/);
+      assert.match(overlay, /SWEBENCH_DSH_ENDPOINT/);
+      assert.match(overlay, /@deepseek-ai\\/dsh-bash-local/);
+      assert.match(overlay, /- id: bash-sandbox\\s+disabled: true/);
+      assert.doesNotMatch(overlay, /aci-governance|compaction-basic|tool-result-pruner/);
+    }
+    assert.equal(buildDshSweBenchPatch(), rawDynamicPatch);
   });
 
   test('SweBenchMeteringProxy locks model, forwards auth, handles count_tokens, and meters SSE + JSON tokens across both protocols + /v1/responses', async () => {
