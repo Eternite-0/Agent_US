@@ -1,0 +1,474 @@
+name: DSH Original vs DSH + ACI (SWE-bench Verified)
+
+on:
+  workflow_dispatch:
+    inputs:
+      subset:
+        description: SWE-bench subset; start with smoke-5 before paper-50
+        required: true
+        type: choice
+        options:
+          - smoke-5
+          - paper-50
+          - diverse-12
+          - diverse-36
+          - diverse-60
+        default: smoke-5
+      shards:
+        description: Number of isolated shards
+        required: true
+        type: choice
+        options:
+          - '1'
+          - '3'
+          - '5'
+          - '6'
+          - '10'
+        default: '1'
+      model:
+        description: Exact model ID served by SWEBENCH_ENDPOINT
+        required: true
+        type: string
+        default: deepseek-v4.1-flash
+      protocol:
+        description: Upstream API protocol
+        required: true
+        type: choice
+        options:
+          - openai
+          - anthropic
+        default: openai
+      max_steps:
+        description: Requested DSH model-step budget (prompt-level; wall-clock timeout is the hard limit)
+        required: true
+        type: choice
+        options:
+          - '30'
+          - '60'
+          - '80'
+        default: '60'
+      timeout_minutes:
+        description: Hard wall-clock limit for each arm on each SWE-bench instance
+        required: true
+        type: choice
+        options:
+          - '10'
+          - '15'
+        default: '15'
+      limit:
+        description: Optional cap on selected instances (blank uses the full subset)
+        required: false
+        type: string
+        default: ''
+      output_subdir:
+        description: Evidence directory under backend/docs/evidence
+        required: true
+        type: string
+        default: dsh-aci-paired
+      resume:
+        description: Resume from existing committed JSONL evidence in output_subdir
+        required: true
+        type: boolean
+        default: false
+      commit_results:
+        description: Commit merged predictions, telemetry, evaluation, and profile evidence to this branch
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dsh-aci-paired-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DSH_VERSION: 0.2.3-alpha.3
+  DSH_ACI_COMMIT: b58e3d92071e791d064612396c1f502afb8845a6
+  DSH_RUN_USER: dshbench
+  DSH_RUN_HOME: /home/dshbench
+  HF_HUB_DISABLE_TELEMETRY: '1'
+  PYTHONUNBUFFERED: '1'
+
+jobs:
+  prepare-matrix:
+    name: Validate inputs and build shard matrix
+    runs-on: ubuntu-latest
+    outputs:
+      shard_matrix: ${{ steps.prepare.outputs.shard_matrix }}
+      dataset_alias: ${{ steps.prepare.outputs.dataset_alias }}
+    steps:
+      - name: Validate benchmark credentials and inputs
+        id: prepare
+        shell: bash
+        env:
+          SWEBENCH_API_KEY: ${{ secrets.SWEBENCH_API_KEY }}
+          SWEBENCH_ENDPOINT: ${{ secrets.SWEBENCH_ENDPOINT }}
+          INPUT_SUBSET: ${{ inputs.subset }}
+          INPUT_SHARDS: ${{ inputs.shards }}
+          INPUT_MAX_STEPS: ${{ inputs.max_steps }}
+          INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+          INPUT_OUTPUT_SUBDIR: ${{ inputs.output_subdir }}
+          INPUT_LIMIT: ${{ inputs.limit }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SWEBENCH_API_KEY:-}" ]; then
+            echo "::error::Repository secret SWEBENCH_API_KEY is required."
+            exit 1
+          fi
+          if [ -z "${SWEBENCH_ENDPOINT:-}" ]; then
+            echo "::error::Repository secret SWEBENCH_ENDPOINT is required."
+            exit 1
+          fi
+          case "$INPUT_SHARDS" in 1|3|5|6|10) ;; *) echo "::error::Invalid shard count"; exit 1 ;; esac
+          case "$INPUT_MAX_STEPS" in 30|60|80) ;; *) echo "::error::Invalid DSH step budget"; exit 1 ;; esac
+          case "$INPUT_TIMEOUT_MINUTES" in 10|15) ;; *) echo "::error::Invalid timeout"; exit 1 ;; esac
+          if ! [[ "$INPUT_OUTPUT_SUBDIR" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$INPUT_OUTPUT_SUBDIR" == *..* ]] || [[ "$INPUT_OUTPUT_SUBDIR" == */* ]] || [[ "$INPUT_OUTPUT_SUBDIR" == "." ]]; then
+            echo "::error::Invalid output_subdir: $INPUT_OUTPUT_SUBDIR"
+            exit 1
+          fi
+          if [ -n "$INPUT_LIMIT" ] && ! [[ "$INPUT_LIMIT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::limit must be blank or a positive integer"
+            exit 1
+          fi
+          DATASET_ALIAS="hf:verified-mini"
+          case "$INPUT_SUBSET" in
+            diverse-12|diverse-36|diverse-60) DATASET_ALIAS="hf:verified-full" ;;
+            smoke-5|paper-50) ;;
+            *) echo "::error::Unknown subset: $INPUT_SUBSET"; exit 1 ;;
+          esac
+          SHARD_MATRIX="$(seq -s, 1 "$INPUT_SHARDS")"
+          SHARD_MATRIX="[$SHARD_MATRIX]"
+          echo "dataset_alias=$DATASET_ALIAS" >> "$GITHUB_OUTPUT"
+          echo "shard_matrix=$SHARD_MATRIX" >> "$GITHUB_OUTPUT"
+          echo "Prepared subset=$INPUT_SUBSET dataset=$DATASET_ALIAS shards=$SHARD_MATRIX"
+
+  run-shard:
+    name: DSH paired benchmark shard ${{ matrix.shard }}
+    needs: [prepare-matrix]
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        shard: ${{ fromJSON(needs.prepare-matrix.outputs.shard_matrix) }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout Agent_US benchmark harness
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      - name: Checkout pinned dsh-plugin-aci source
+        uses: actions/checkout@v4
+        with:
+          repository: Eternite-0/dsh-plugin-aci
+          ref: ${{ env.DSH_ACI_COMMIT }}
+          path: .aci-plugin
+          persist-credentials: false
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+          cache: npm
+          cache-dependency-path: |
+            backend/package-lock.json
+            .aci-plugin/package-lock.json
+
+      - name: Install backend dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix backend ci
+
+      - name: Build and pack the pinned ACI plugin
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/aci-pack"
+          (
+            cd .aci-plugin
+            npm ci --ignore-scripts
+            npm run build
+            npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/aci-pack"
+          )
+          ACI_TARBALL="$(find "$RUNNER_TEMP/aci-pack" -maxdepth 1 -type f -name '*.tgz' -print -quit)"
+          if [ -z "$ACI_TARBALL" ]; then
+            echo "::error::npm pack did not produce an ACI plugin tarball"
+            exit 1
+          fi
+          sha256sum "$ACI_TARBALL" > "$RUNNER_TEMP/aci-plugin.sha256"
+          echo "ACI_TARBALL=$ACI_TARBALL" >> "$GITHUB_ENV"
+
+      - name: Install pinned DSH CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --global --no-audit --no-fund pnpm@11.28.5 "@deepseek-ai/dsh@${DSH_VERSION}"
+          dsh --version
+          pnpm --version
+
+      - name: Prepare isolated Original DSH and DSH + ACI profiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          RAW_HOME="$RUNNER_TEMP/dsh-home-original"
+          ACI_HOME="$RUNNER_TEMP/dsh-home-aci"
+          rm -rf "$RAW_HOME" "$ACI_HOME"
+          mkdir -p "$RAW_HOME" "$ACI_HOME"
+
+          DSH_HOME="$RAW_HOME" dsh --profile headless --help >/dev/null
+          DSH_HOME="$ACI_HOME" dsh plugin --profile headless add "$ACI_TARBALL"
+          DSH_HOME="$ACI_HOME" dsh --profile headless --help >/dev/null
+
+          DSH_HOME="$RAW_HOME" dsh --profile headless --dump-config > "$RUNNER_TEMP/dsh-original-config.yml"
+          DSH_HOME="$ACI_HOME" dsh --profile headless --dump-config > "$RUNNER_TEMP/dsh-aci-config.yml"
+
+          if grep -q 'dsh-plugin-aci' "$RUNNER_TEMP/dsh-original-config.yml"; then
+            echo "::error::Original DSH baseline unexpectedly loaded dsh-plugin-aci"
+            exit 1
+          fi
+          if ! grep -q 'aci-governance' "$RUNNER_TEMP/dsh-aci-config.yml"; then
+            echo "::error::DSH + ACI profile did not compose aci-governance"
+            exit 1
+          fi
+          if ! grep -q 'compaction-basic' "$RUNNER_TEMP/dsh-original-config.yml"; then
+            echo "::error::Original DSH baseline did not include native compaction-basic"
+            exit 1
+          fi
+          if ! grep -q 'compaction-basic' "$RUNNER_TEMP/dsh-aci-config.yml"; then
+            echo "::error::DSH + ACI composition did not expose the compaction-basic override"
+            exit 1
+          fi
+
+          if ! id -u "$DSH_RUN_USER" >/dev/null 2>&1; then
+            sudo useradd --create-home --shell /bin/bash "$DSH_RUN_USER"
+          fi
+          sudo usermod -aG docker "$DSH_RUN_USER"
+          sudo chmod 755 "$DSH_RUN_HOME"
+          if ! sudo -n -u "$DSH_RUN_USER" -- /usr/bin/id -nG | tr ' ' '\n' | grep -qx docker; then
+            echo "::error::The isolated DSH worker user is not in the docker group"
+            exit 1
+          fi
+
+          echo "DSH_HOME_RAW=$RAW_HOME" >> "$GITHUB_ENV"
+          echo "DSH_HOME_ACI=$ACI_HOME" >> "$GITHUB_ENV"
+          echo "DSH_ACI_TARBALL=$ACI_TARBALL" >> "$GITHUB_ENV"
+
+      - name: Seed shard output directory
+        shell: bash
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          INPUT_RESUME: ${{ inputs.resume }}
+          INPUT_OUTPUT_SUBDIR: ${{ inputs.output_subdir }}
+        run: |
+          set -euo pipefail
+          SHARD_DIR="/tmp/dsh-aci-out/shard-$SHARD_INDEX"
+          mkdir -p "$SHARD_DIR"
+          if [ "$INPUT_RESUME" = "true" ] && [ -d "backend/docs/evidence/$INPUT_OUTPUT_SUBDIR" ]; then
+            cp -f "backend/docs/evidence/$INPUT_OUTPUT_SUBDIR"/*.jsonl "$SHARD_DIR/" 2>/dev/null || true
+            echo "Seeded prior JSONL evidence into $SHARD_DIR"
+          fi
+
+      - name: Run Original DSH vs DSH + ACI
+        shell: bash
+        env:
+          SWEBENCH_API_KEY: ${{ secrets.SWEBENCH_API_KEY }}
+          SWEBENCH_ENDPOINT: ${{ secrets.SWEBENCH_ENDPOINT }}
+          SWEBENCH_PROTOCOL: ${{ inputs.protocol }}
+          SHARD_INDEX: ${{ matrix.shard }}
+          INPUT_SUBSET: ${{ inputs.subset }}
+          INPUT_SHARDS: ${{ inputs.shards }}
+          INPUT_MODEL: ${{ inputs.model }}
+          INPUT_MAX_STEPS: ${{ inputs.max_steps }}
+          INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
+          INPUT_LIMIT: ${{ inputs.limit }}
+        run: |
+          set -euo pipefail
+          DATASET_ALIAS="${{ needs.prepare-matrix.outputs.dataset_alias }}"
+          ARGS=(
+            backend/scripts/benchmark-swebench.mjs
+            --dataset "$DATASET_ALIAS"
+            --subset "$INPUT_SUBSET"
+            --seed 42
+            --shard "${SHARD_INDEX}/${INPUT_SHARDS}"
+            --arms dsh_original,dsh_aci
+            --model "$INPUT_MODEL"
+            --protocol "$SWEBENCH_PROTOCOL"
+            --no-use-app-pool
+            --docker-preset epoch
+            --pull missing
+            --max-steps "$INPUT_MAX_STEPS"
+            --turn-timeout-ms "$((INPUT_TIMEOUT_MINUTES * 60000))"
+            --container-memory 3g
+            --concurrency 1
+            --cleanup-images
+            --evaluate
+            --output-dir "/tmp/dsh-aci-out/shard-$SHARD_INDEX"
+          )
+          if [ "$INPUT_RESUME" = "true" ]; then
+            ARGS+=(--resume)
+          fi
+          if [ -n "$INPUT_LIMIT" ]; then
+            ARGS+=(--limit "$INPUT_LIMIT")
+          fi
+          node "${ARGS[@]}"
+
+      - name: Collect DSH profile and composition evidence
+        if: always()
+        shell: bash
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          EVIDENCE_DIR="/tmp/dsh-aci-out/shard-$SHARD_INDEX/profile-evidence"
+          mkdir -p "$EVIDENCE_DIR"
+          cp "$RUNNER_TEMP/dsh-original-config.yml" "$EVIDENCE_DIR/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/dsh-aci-config.yml" "$EVIDENCE_DIR/" 2>/dev/null || true
+          cp "$RUNNER_TEMP/aci-plugin.sha256" "$EVIDENCE_DIR/" 2>/dev/null || true
+          printf '%s\n' "$DSH_VERSION" > "$EVIDENCE_DIR/dsh-version.txt"
+          printf '%s\n' "$DSH_ACI_COMMIT" > "$EVIDENCE_DIR/aci-plugin-commit.txt"
+          if [ -f "$DSH_HOME_RAW/profiles/headless/cordis.patch.yml" ]; then
+            cp "$DSH_HOME_RAW/profiles/headless/cordis.patch.yml" "$EVIDENCE_DIR/dsh-original-profile-patch.yml"
+          fi
+          if [ -f "$DSH_HOME_ACI/profiles/headless/cordis.patch.yml" ]; then
+            cp "$DSH_HOME_ACI/profiles/headless/cordis.patch.yml" "$EVIDENCE_DIR/dsh-aci-profile-patch.yml"
+          fi
+          cp "$DSH_HOME_RAW/profiles/headless/package.json" "$EVIDENCE_DIR/dsh-original-package.json" 2>/dev/null || true
+          cp "$DSH_HOME_ACI/profiles/headless/package.json" "$EVIDENCE_DIR/dsh-aci-package.json" 2>/dev/null || true
+
+      - name: Upload shard output artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-aci-shard-${{ matrix.shard }}
+          path: /tmp/dsh-aci-out/shard-${{ matrix.shard }}
+          if-no-files-found: warn
+          retention-days: 30
+
+  merge-and-publish:
+    name: Merge paired results and publish evidence
+    needs: [prepare-matrix, run-shard]
+    if: always() && needs.prepare-matrix.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout benchmark branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name }}
+          persist-credentials: ${{ inputs.commit_results }}
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm --prefix backend ci
+
+      - name: Download shard artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dsh-aci-shard-*
+          path: /tmp/dsh-aci-shards
+
+      - name: Merge shard outputs and export LaTeX table
+        shell: bash
+        env:
+          INPUT_SUBSET: ${{ inputs.subset }}
+          INPUT_MODEL: ${{ inputs.model }}
+          INPUT_LIMIT: ${{ inputs.limit }}
+          INPUT_OUTPUT_SUBDIR: ${{ inputs.output_subdir }}
+          INPUT_RESUME: ${{ inputs.resume }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$INPUT_OUTPUT_SUBDIR" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$INPUT_OUTPUT_SUBDIR" == *..* ]] || [[ "$INPUT_OUTPUT_SUBDIR" == */* ]] || [[ "$INPUT_OUTPUT_SUBDIR" == "." ]]; then
+            echo "::error::Invalid output_subdir: $INPUT_OUTPUT_SUBDIR"
+            exit 1
+          fi
+          OUT_DIR="backend/docs/evidence/$INPUT_OUTPUT_SUBDIR"
+          SHARD_DIRS=()
+          if [ "$INPUT_RESUME" = "true" ] && [ -d "$OUT_DIR" ]; then
+            SHARD_DIRS+=("$OUT_DIR")
+          fi
+          if [ -d /tmp/dsh-aci-shards ]; then
+            while IFS= read -r -d '' dir; do
+              SHARD_DIRS+=("$dir")
+            done < <(find /tmp/dsh-aci-shards -mindepth 1 -maxdepth 2 -type d -name 'shard-*' -print0 | sort -z)
+          fi
+          if [ "${#SHARD_DIRS[@]}" -eq 0 ]; then
+            echo "::error::No shard outputs were downloaded"
+            exit 1
+          fi
+          MERGE_SHARDS_ARG="$(IFS=,; echo "${SHARD_DIRS[*]}")"
+          DATASET_ALIAS="hf:verified-mini"
+          case "$INPUT_SUBSET" in
+            diverse-12|diverse-36|diverse-60) DATASET_ALIAS="hf:verified-full" ;;
+          esac
+          ARGS=(
+            backend/scripts/benchmark-swebench.mjs
+            --dataset "$DATASET_ALIAS"
+            --merge-shards "$MERGE_SHARDS_ARG"
+            --arms dsh_original,dsh_aci
+            --model "$INPUT_MODEL"
+            --subset "$INPUT_SUBSET"
+            --output-dir "$OUT_DIR"
+            --export-latex
+          )
+          if [ -n "$INPUT_LIMIT" ]; then
+            ARGS+=(--limit "$INPUT_LIMIT")
+          fi
+          node "${ARGS[@]}"
+
+      - name: Append summary to GitHub Step Summary
+        if: always()
+        shell: bash
+        env:
+          INPUT_OUTPUT_SUBDIR: ${{ inputs.output_subdir }}
+        run: |
+          set -euo pipefail
+          SUMMARY_FILE="backend/docs/evidence/$INPUT_OUTPUT_SUBDIR/summary.md"
+          if [ -f "$SUMMARY_FILE" ]; then
+            cat "$SUMMARY_FILE" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No summary.md produced." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload merged results artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-aci-merged-${{ inputs.output_subdir }}
+          path: backend/docs/evidence/${{ inputs.output_subdir }}
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Commit and push merged results
+        if: inputs.commit_results == true
+        shell: bash
+        env:
+          INPUT_OUTPUT_SUBDIR: ${{ inputs.output_subdir }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "backend/docs/evidence/$INPUT_OUTPUT_SUBDIR"
+          if git diff --cached --quiet; then
+            echo "No evidence changes to commit."
+            exit 0
+          fi
+          git commit -m "bench: publish paired Original DSH vs DSH+ACI results"
+          git push origin "HEAD:$GITHUB_REF_NAME"
