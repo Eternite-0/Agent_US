@@ -2882,9 +2882,6 @@ async function runDshHeadlessArm({
     '  disabled: true',
     '- id: plugin-manager',
     '  disabled: true',
-    '- id: agent-preset-registry',
-    '  config:',
-    `    default: ${normArm === 'dsh_aci' ? 'standard-aci' : 'standard'}`,
     '',
   ].join('\n');
   writeFileSync(join(profileDir, 'cordis.patch.yml'), profilePatch, {
@@ -2916,7 +2913,6 @@ async function runDshHeadlessArm({
     DSH_PERMISSION_MODE: 'workspace-write',
     SWEBENCH_MODEL: targetModel,
     SWEBENCH_MAX_STEPS: String(Math.max(1, Number(opts.maxSteps) || 60)),
-    SWEBENCH_AGENT_PRESET: normArm === 'dsh_aci' ? 'standard-aci' : 'standard',
     SWEBENCH_DSH_API: api,
     SWEBENCH_DSH_ENDPOINT: endpoint,
     SWEBENCH_PROXY_API_KEY: PLACEHOLDER_PROXY_KEY,
@@ -3009,7 +3005,8 @@ async function runDshHeadlessArm({
     sessionId,
     stepBudgetExceeded,
     dshVersion: baseEnv.DSH_VERSION ?? null,
-    agentPreset: baseEnv.SWEBENCH_AGENT_PRESET ?? (normArm === 'dsh_aci' ? 'standard-aci' : 'standard'),
+    agentPreset: null,
+    agentComposition: 'headless-host',
     runtime: 'deepseek-harness-headless',
     aciEnabled: normArm === 'dsh_aci',
   };
