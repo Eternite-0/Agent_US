@@ -1,2 +1,2 @@
-mode=preflight
-Verify the scoped Docker testbed bridge for both real DSH profiles with no model credentials.
+mode=smoke-1
+Run exactly one paired live instance, only after the native and Docker loopback preflights pass again.

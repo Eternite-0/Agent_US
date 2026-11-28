@@ -13,6 +13,7 @@ const row = (arm) => ({
   instance_id: 'instance-1', arm, model, status: 'completed', steps: 1,
   runtime: 'deepseek-harness-headless', dshSessionId: arm, aciEnabled: arm === 'dsh_aci',
   inputTokens: 100, outputTokens: 10, providerRequests: 1,
+  testbedBridge: { accepted: 1, succeeded: 1, rejected: 0 },
   cacheReadTokens: 0, cacheWriteTokens: 0, cacheReportedRequests: 1,
   cacheEligibleInputTokens: 100, cacheStatus: 'available', cacheHitRate: 0,
   providerUsageEvidence: [{
@@ -59,4 +60,12 @@ test('rejects incorrect cache hit rate or number of samples', () => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /unexpected record count/);
   assert.match(result.stderr, /cache denominator\/rate mismatch/);
+});
+
+test('rejects a live arm with no verified testbed command', () => {
+  const [original, aci] = arms.map(row);
+  aci.testbedBridge.succeeded = 0;
+  const result = run([[original], [aci]]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /no verified successful testbed command/);
 });

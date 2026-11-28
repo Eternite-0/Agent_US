@@ -23,6 +23,9 @@ for (const arm of arms) {
     check(typeof row.dshSessionId === 'string' && row.dshSessionId.length > 0 && !sessions.has(row.dshSessionId), `${label}: missing or reused session`);
     sessions.add(row.dshSessionId);
     check(row.status === 'completed' && !row.error && row.steps > 0, `${label}: headless execution incomplete`);
+    check(Number.isSafeInteger(row.testbedBridge?.accepted) && Number.isSafeInteger(row.testbedBridge?.succeeded)
+      && row.testbedBridge.succeeded > 0 && row.testbedBridge.accepted >= row.testbedBridge.succeeded,
+      `${label}: no verified successful testbed command`);
     const evidence = Array.isArray(row.providerUsageEvidence) ? row.providerUsageEvidence : [];
     const reported = evidence.filter(r => Number.isSafeInteger(r.cacheEligibleInputTokens));
     check(evidence.length > 0 && evidence.length === row.providerRequests && evidence.some(r => r.statusCode >= 200 && r.statusCode < 300 && r.inputTokens > 0 && r.outputTokens > 0 && r.rawUsage && Object.keys(r.rawUsage).length > 0), `${label}: no counted successful provider response with raw usage`);

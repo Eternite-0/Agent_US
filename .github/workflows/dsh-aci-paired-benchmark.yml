@@ -137,8 +137,17 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             if grep -Fxq 'mode=smoke-1' benchmark-trigger.txt; then LIVE=true; fi
           elif [ "$DISPATCH_LIVE" = true ]; then LIVE=true; fi
-          if [ "$LIVE" = true ]; then
-            echo "::error::Live runs are paused until the confined testbed command bridge is verified."
+          # Only the single-sample live smoke is eligible at this stage.
+          # The live shard step still depends on passing both loopback preflights.
+          if [ "$LIVE" = true ] && {
+            [ "$GITHUB_REF" != refs/heads/benchmark/dsh-aci-paired-20261129 ] ||
+            [ "$INPUT_SUBSET" != smoke-5 ] || [ "$INPUT_LIMIT" != 1 ] ||
+            [ "$INPUT_SHARDS" != 1 ] || [ "$INPUT_MAX_STEPS" != 60 ] ||
+            [ "$INPUT_TIMEOUT_MINUTES" != 15 ] || [ "$INPUT_RESUME" != false ] ||
+            [ "$INPUT_COMMIT_RESULTS" != false ] ||
+            [ "$INPUT_MODEL" != deepseek-v4.1-flash ] || [ "$INPUT_PROTOCOL" != openai ];
+          }; then
+            echo "::error::Live acceptance is restricted to one fixed paired smoke sample."
             exit 1
           fi
           printf 'live=%s\n' "$LIVE" >> "$GITHUB_OUTPUT"
