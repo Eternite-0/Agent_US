@@ -42,6 +42,7 @@ export function apply(ctx) {
       } catch (error) {
         process.stderr.write('[swebench-step-budget] could not write budget marker: ' + String(error?.message || error) + '\n');
       }
+      process.stderr.write('[swebench-step-budget] exceeded maxSteps=' + record.maxSteps + ' at step=' + record.attemptedStep + '\n');
     },
   });
 
