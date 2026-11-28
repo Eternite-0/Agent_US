@@ -1,0 +1,3 @@
+# Hard task-step budget shared by the raw and ACI DSH benchmark profiles.
+- id: swebench-step-budget
+  name: 'dsh-swebench-step-budget'
