@@ -2202,6 +2202,7 @@ export async function runSweBenchInstanceArm({
         admissionDecisions: null,
         supervisorCost: null,
         toolCallsCount: Number(extRes?.toolCallsCount ?? 0) || 0,
+        providerRequests: Number(m.providerRequests ?? 0) || 0,
         runtime: extRes?.runtime ?? null,
         dshVersion: extRes?.dshVersion ?? null,
         dshSessionId: extRes?.sessionId ?? null,
