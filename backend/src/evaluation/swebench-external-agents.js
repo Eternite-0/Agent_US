@@ -2809,6 +2809,20 @@ async function runDshHeadlessArm({
     throw fatal;
   }
 
+  const runUser = String(baseEnv.DSH_RUN_USER ?? '').trim();
+  const runUserHome = String(baseEnv.DSH_RUN_HOME ?? (runUser ? `/home/${runUser}` : homedir()));
+  if (runUser) {
+    for (const target of [dshHome, workspaceRoot, shimBinDir]) {
+      const access = spawnSync('chmod', ['-R', 'a+rwX', resolve(target)], {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      if (access.error || access.status !== 0) {
+        throw new Error(`Cannot grant isolated DSH user access to ${target}: ${access.stderr || access.error?.message || `chmod exited ${access.status}`}`);
+      }
+    }
+  }
+
   const api = liveConfig?.protocol === 'anthropic' ? 'anthropic-messages' : 'openai-completions';
   const endpoint = api === 'anthropic-messages' ? proxy.anthropicBaseUrl : proxy.openaiBaseUrl;
   const profilePatch = [
@@ -2861,14 +2875,14 @@ async function runDshHeadlessArm({
   ].join('\n');
   writeFileSync(join(profileDir, 'cordis.patch.yml'), profilePatch, {
     encoding: 'utf8',
-    mode: 0o600,
+    mode: 0o644,
   });
 
   const sanitized = sanitizeChildEnv(baseEnv, { allowKeys: ['PATH', 'Path'] });
   const childEnv = {
     ...sanitized,
-    HOME: baseEnv.HOME || homedir(),
-    USERPROFILE: baseEnv.HOME || homedir(),
+    HOME: runUserHome,
+    USERPROFILE: runUserHome,
     PATH: buildPathWithPrefix(shimBinDir, baseEnv),
     DSH_HOME: resolve(dshHome),
     DSH_PERMISSION_MODE: 'workspace-write',
@@ -2881,21 +2895,31 @@ async function runDshHeadlessArm({
   };
 
   const bin = String(runtimeDeps.dshBin || baseEnv.SWEBENCH_DSH_BIN || 'dsh').trim();
+  const dshArgs = [
+    '--profile', 'headless',
+    '--json',
+    '--permission-mode', 'workspace-write',
+    '--approval-policy', 'never',
+    '-',
+  ];
+  const launchBin = runUser ? '/usr/bin/sudo' : bin;
+  const launchArgs = runUser
+    ? [
+        '-n', '-u', runUser, '--', '/usr/bin/env',
+        ...Object.entries(childEnv).map(([key, value]) => `${key}=${String(value)}`),
+        bin, ...dshArgs,
+      ]
+    : dshArgs;
+  const launchEnv = runUser ? sanitizeChildEnv(baseEnv, { allowKeys: ['PATH', 'Path'] }) : childEnv;
   const prompt = buildDshSweBenchPrompt(instance, {
     maxSteps: opts.maxSteps,
     containerWorkdir: '/testbed',
   });
   const res = await spawnExternalCliWithTimeout({
-    bin,
-    args: [
-      '--profile', 'headless',
-      '--json',
-      '--permission-mode', 'workspace-write',
-      '--approval-policy', 'never',
-      '-',
-    ],
+    bin: launchBin,
+    args: launchArgs,
     cwd: workspaceRoot,
-    env: childEnv,
+    env: launchEnv,
     timeoutMs,
     maxCaptureBytes: 16 * 1024 * 1024,
     stdinText: prompt,
@@ -3034,6 +3058,7 @@ export async function runExternalSweBenchArm({
       stepBudgetExceeded: outcome.stepBudgetExceeded ?? null,
       metrics: {
         ...proxy.getMetrics(),
+        providerRequests: Number(proxy.getMetrics().steps ?? 0) || 0,
         ...(Number.isFinite(Number(outcome.steps)) ? { steps: Number(outcome.steps) } : {}),
       },
     };
