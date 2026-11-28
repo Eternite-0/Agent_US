@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { createServer } from 'node:http';
@@ -2812,7 +2813,7 @@ async function runDshHeadlessArm({
   const runUser = String(baseEnv.DSH_RUN_USER ?? '').trim();
   const runUserHome = String(baseEnv.DSH_RUN_HOME ?? (runUser ? `/home/${runUser}` : homedir()));
   if (runUser) {
-    for (const target of [dshHome, workspaceRoot, shimBinDir]) {
+    for (const target of [dshHome, workspaceRoot, shimBinDir, runHome]) {
       const access = spawnSync('chmod', ['-R', 'a+rwX', resolve(target)], {
         encoding: 'utf8',
         windowsHide: true,
@@ -2878,13 +2879,20 @@ async function runDshHeadlessArm({
     mode: 0o644,
   });
 
+  // Each task gets a fresh DSH_HOME (sessions + ACI artifact store); only the immutable
+  // installed profile tree is shared within this shard.
+  const runHome = mkdtempSync(join(tmpdir(), `dsh-headless-${normArm}-`));
+  const runProfilesDir = join(runHome, 'profiles');
+  mkdirSync(runProfilesDir, { recursive: true });
+  symlinkSync(profileDir, join(runProfilesDir, 'headless'), process.platform === 'win32' ? 'junction' : 'dir');
+
   const sanitized = sanitizeChildEnv(baseEnv, { allowKeys: ['PATH', 'Path'] });
   const childEnv = {
     ...sanitized,
     HOME: runUserHome,
     USERPROFILE: runUserHome,
     PATH: buildPathWithPrefix(shimBinDir, baseEnv),
-    DSH_HOME: resolve(dshHome),
+    DSH_HOME: resolve(runHome),
     DSH_PERMISSION_MODE: 'workspace-write',
     SWEBENCH_MODEL: targetModel,
     SWEBENCH_DSH_API: api,
@@ -2915,16 +2923,21 @@ async function runDshHeadlessArm({
     maxSteps: opts.maxSteps,
     containerWorkdir: '/testbed',
   });
-  const res = await spawnExternalCliWithTimeout({
-    bin: launchBin,
-    args: launchArgs,
-    cwd: workspaceRoot,
-    env: launchEnv,
-    timeoutMs,
-    maxCaptureBytes: 16 * 1024 * 1024,
-    stdinText: prompt,
-    installHint: 'Install the pinned @deepseek-ai/dsh CLI version and prepare DSH_HOME_RAW / DSH_HOME_ACI profiles in the GitHub Actions workflow.',
-  });
+  let res;
+  try {
+    res = await spawnExternalCliWithTimeout({
+      bin: launchBin,
+      args: launchArgs,
+      cwd: workspaceRoot,
+      env: launchEnv,
+      timeoutMs,
+      maxCaptureBytes: 16 * 1024 * 1024,
+      stdinText: prompt,
+      installHint: 'Install the pinned @deepseek-ai/dsh CLI version and prepare DSH_HOME_RAW / DSH_HOME_ACI profiles in the GitHub Actions workflow.',
+    });
+  } finally {
+    safeRmRf(runHome);
+  }
 
   const events = [];
   for (const line of String(res.stdout ?? '').split(/\r?\n/)) {
