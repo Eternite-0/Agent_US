@@ -2813,7 +2813,7 @@ async function runDshHeadlessArm({
   const runUser = String(baseEnv.DSH_RUN_USER ?? '').trim();
   const runUserHome = String(baseEnv.DSH_RUN_HOME ?? (runUser ? `/home/${runUser}` : homedir()));
   if (runUser) {
-    for (const target of [dshHome, workspaceRoot, shimBinDir, runHome]) {
+    for (const target of [dshHome, workspaceRoot, shimBinDir]) {
       const access = spawnSync('chmod', ['-R', 'a+rwX', resolve(target)], {
         encoding: 'utf8',
         windowsHide: true,
@@ -2885,6 +2885,13 @@ async function runDshHeadlessArm({
   const runProfilesDir = join(runHome, 'profiles');
   mkdirSync(runProfilesDir, { recursive: true });
   symlinkSync(profileDir, join(runProfilesDir, 'headless'), process.platform === 'win32' ? 'junction' : 'dir');
+  if (runUser) {
+    const access = spawnSync('chmod', ['-R', 'a+rwX', runHome], { encoding: 'utf8', windowsHide: true });
+    if (access.error || access.status !== 0) {
+      safeRmRf(runHome);
+      throw new Error(`Cannot grant isolated DSH user access to ${runHome}: ${access.stderr || access.error?.message || `chmod exited ${access.status}`}`);
+    }
+  }
 
   const sanitized = sanitizeChildEnv(baseEnv, { allowKeys: ['PATH', 'Path'] });
   const childEnv = {
