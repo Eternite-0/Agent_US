@@ -39,7 +39,7 @@ on:
           - anthropic
         default: openai
       max_steps:
-        description: Requested DSH model-step budget (prompt-level; wall-clock timeout is the hard limit)
+        description: Hard DSH model-step budget enforced by the shared pre-step guard
         required: true
         type: choice
         options:
@@ -267,10 +267,6 @@ jobs:
             echo "::error::The shared hard step-budget plugin is missing from one DSH profile"
             exit 1
           fi
-          if ! grep -q '@deepseek-ai/dsh-bash-local' "$RUNNER_TEMP/dsh-original-config.yml" || ! grep -q '@deepseek-ai/dsh-bash-local' "$RUNNER_TEMP/dsh-aci-config.yml"; then
-            echo "::error::The local Bash bridge package is missing from one DSH profile"
-            exit 1
-          fi
           if ! grep -A2 -E '^- id: compaction-basic$' "$RUNNER_TEMP/dsh-aci-config.yml" | grep -q 'disabled: true'; then
             echo "::error::DSH + ACI must disable native compaction-basic"
             exit 1
@@ -306,6 +302,10 @@ jobs:
           fi
           if ! grep -q 'aci-governance' "$RUNNER_TEMP/dsh-aci-effective.yml"; then
             echo "::error::DSH + ACI effective config is missing ACI governance"
+            exit 1
+          fi
+          if ! grep -q 'dsh-swebench-step-budget' "$RUNNER_TEMP/dsh-original-effective.yml" || ! grep -q 'dsh-swebench-step-budget' "$RUNNER_TEMP/dsh-aci-effective.yml"; then
+            echo "::error::The hard step-budget guard is absent from an effective DSH composition"
             exit 1
           fi
 
@@ -427,7 +427,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_name }}
-          persist-credentials: ${{ env.INPUT_COMMIT_RESULTS }}
+          persist-credentials: ${{ env.INPUT_COMMIT_RESULTS == 'true' }}
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -520,7 +520,7 @@ jobs:
           retention-days: 30
 
       - name: Commit and push merged results
-        if: inputs.commit_results == true
+        if: env.INPUT_COMMIT_RESULTS == 'true'
         shell: bash
         env:
           INPUT_OUTPUT_SUBDIR: ${{ env.INPUT_OUTPUT_SUBDIR }}
