@@ -383,6 +383,7 @@ jobs:
           node backend/scripts/preflight-dsh-paired.mjs "$OUT/dsh-budget-preflight.json" --budget
 
       - name: Verify both DSH workers through their isolated Docker testbeds
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           SHARD_INDEX: ${{ matrix.shard }}
@@ -395,6 +396,7 @@ jobs:
           node backend/scripts/preflight-dsh-paired.mjs "$OUT/dsh-docker-preflight.json" --docker
 
       - name: Verify the fixed Smoke-5 testbeds with published reference patches
+        if: ${{ !cancelled() }}
         shell: bash
         env:
           SHARD_INDEX: ${{ matrix.shard }}

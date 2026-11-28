@@ -1,2 +1,2 @@
 mode=preflight
-Verify deterministic budget stops, isolated ACI tool exposure, and all five grading images without provider credentials.
+Verify private budget markers under distinct runner and worker identities, and collect all five no-provider grader results.

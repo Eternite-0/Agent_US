@@ -3046,7 +3046,18 @@ async function runDshHeadlessArm({
       installHint: 'Install the pinned @deepseek-ai/dsh CLI version and prepare DSH_HOME_RAW / DSH_HOME_ACI profiles in the GitHub Actions workflow.',
     });
     try {
-      stepBudgetRecord = JSON.parse(readFileSync(stepBudgetMarker, 'utf8'));
+      // The plugin writes this marker as 0600. In CI it belongs to the DSH
+      // worker, not the GitHub runner. Read it only with the worker's identity.
+      if (runUser) {
+        const marker = spawnSync('/usr/bin/sudo', [
+          '-n', '-u', runUser, '--', '/usr/bin/head', '-c', '4097', '--', stepBudgetMarker,
+        ], { env: launchEnv, encoding: 'utf8', timeout: 3000, maxBuffer: 8192, windowsHide: true });
+        if (!marker.error && marker.status === 0 && Buffer.byteLength(marker.stdout) <= 4096) {
+          stepBudgetRecord = JSON.parse(marker.stdout);
+        }
+      } else {
+        stepBudgetRecord = JSON.parse(readFileSync(stepBudgetMarker, 'utf8'));
+      }
     } catch {
       stepBudgetRecord = null;
     }
