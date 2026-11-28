@@ -255,6 +255,12 @@ describe('SWE-bench Cloud Benchmark GitHub Actions Workflow (3.2c)', () => {
     assert.ok(shardBlock.includes("cache: 'npm'"));
     assert.ok(shardBlock.includes('cache-dependency-path: backend/package-lock.json'));
     assert.ok(shardBlock.includes('npm --prefix backend ci'));
+    assert.ok(shardBlock.includes('Setup Node.js 24.22.3 for DSH runtime'));
+    assert.ok(shardBlock.includes('Install pinned DSH Headless runtime and paired profiles'));
+    assert.ok(shardBlock.includes('dsh-swebench-step-budget'));
+    assert.ok(shardBlock.includes('dsh-aci use-preset standard-aci'));
+    assert.ok(shardBlock.includes('DSH_HOME_RAW=$RAW_HOME'));
+    assert.ok(shardBlock.includes('SWEBENCH_DSH_BIN'));
     assert.ok(shardBlock.includes("HF_HUB_DISABLE_TELEMETRY: '1'"));
     assert.ok(shardBlock.includes('SWEBENCH_API_KEY: ${{ secrets.SWEBENCH_API_KEY }}'));
     assert.ok(shardBlock.includes('SWEBENCH_ENDPOINT: ${{ secrets.SWEBENCH_ENDPOINT }}'));
