@@ -2207,6 +2207,7 @@ export async function runSweBenchInstanceArm({
         dshVersion: extRes?.dshVersion ?? null,
         dshSessionId: extRes?.sessionId ?? null,
         agentPreset: extRes?.agentPreset ?? null,
+        agentComposition: extRes?.agentComposition ?? null,
         aciEnabled: extRes?.aciEnabled ?? null,
         stepBudgetExceeded: extRes?.stepBudgetExceeded ?? null,
         error: extRes?.error ? redactSecrets(String(extRes.error)) : null,
