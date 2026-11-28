@@ -118,6 +118,8 @@ jobs:
       shard_matrix: ${{ steps.prepare.outputs.shard_matrix }}
       dataset_alias: ${{ steps.prepare.outputs.dataset_alias }}
       live: ${{ steps.mode.outputs.live }}
+      limit: ${{ steps.mode.outputs.limit }}
+      output_subdir: ${{ steps.mode.outputs.output_subdir }}
     steps:
       - name: Checkout trigger intent
         if: github.event_name == 'push'
@@ -134,23 +136,38 @@ jobs:
         run: |
           set -euo pipefail
           LIVE=false
+          LIMIT="$INPUT_LIMIT"
+          OUTPUT_SUBDIR="$INPUT_OUTPUT_SUBDIR"
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            if grep -Fxq 'mode=smoke-1' benchmark-trigger.txt; then LIVE=true; fi
+            case "$(head -n 1 benchmark-trigger.txt)" in
+              mode=preflight) ;;
+              mode=smoke-1) LIVE=true ;;
+              mode=smoke-5)
+                LIVE=true
+                LIMIT=5
+                OUTPUT_SUBDIR=dsh-aci-paired-smoke-5
+                ;;
+              *)
+                echo "::error::Unrecognized explicit benchmark trigger mode"
+                exit 1
+                ;;
+            esac
           elif [ "$DISPATCH_LIVE" = true ]; then LIVE=true; fi
-          # Only the single-sample live smoke is eligible at this stage.
-          # The live shard step still depends on passing both loopback preflights.
+          # Both runtime canaries and all five published reference patches must pass before
+          # the live step can access secrets. Only a branch-local push can request five.
           if [ "$LIVE" = true ] && {
             [ "$GITHUB_REF" != refs/heads/benchmark/dsh-aci-paired-20261129 ] ||
-            [ "$INPUT_SUBSET" != smoke-5 ] || [ "$INPUT_LIMIT" != 1 ] ||
+            [ "$INPUT_SUBSET" != smoke-5 ] ||
+            { [ "$LIMIT" != 1 ] && { [ "$GITHUB_EVENT_NAME" != push ] || [ "$LIMIT" != 5 ]; }; } ||
             [ "$INPUT_SHARDS" != 1 ] || [ "$INPUT_MAX_STEPS" != 60 ] ||
             [ "$INPUT_TIMEOUT_MINUTES" != 15 ] || [ "$INPUT_RESUME" != false ] ||
             [ "$INPUT_COMMIT_RESULTS" != false ] ||
             [ "$INPUT_MODEL" != deepseek-v4.1-flash ] || [ "$INPUT_PROTOCOL" != openai ];
           }; then
-            echo "::error::Live acceptance is restricted to one fixed paired smoke sample."
+            echo "::error::Live acceptance requires the fixed Smoke-1 or Smoke-5 configuration."
             exit 1
           fi
-          printf 'live=%s\n' "$LIVE" >> "$GITHUB_OUTPUT"
+          printf 'live=%s\nlimit=%s\noutput_subdir=%s\n' "$LIVE" "$LIMIT" "$OUTPUT_SUBDIR" >> "$GITHUB_OUTPUT"
 
       - name: Validate benchmark inputs
         id: prepare
@@ -160,8 +177,8 @@ jobs:
           INPUT_SHARDS: ${{ env.INPUT_SHARDS }}
           INPUT_MAX_STEPS: ${{ env.INPUT_MAX_STEPS }}
           INPUT_TIMEOUT_MINUTES: ${{ env.INPUT_TIMEOUT_MINUTES }}
-          INPUT_OUTPUT_SUBDIR: ${{ env.INPUT_OUTPUT_SUBDIR }}
-          INPUT_LIMIT: ${{ env.INPUT_LIMIT }}
+          INPUT_OUTPUT_SUBDIR: ${{ steps.mode.outputs.output_subdir }}
+          INPUT_LIMIT: ${{ steps.mode.outputs.limit }}
         run: |
           set -euo pipefail
           case "$INPUT_SHARDS" in 1|3|5|6|10) ;; *) echo "::error::Invalid shard count"; exit 1 ;; esac
@@ -190,6 +207,9 @@ jobs:
   run-shard:
     name: DSH paired benchmark shard ${{ matrix.shard }}
     needs: [prepare-matrix]
+    env:
+      INPUT_LIMIT: ${{ needs.prepare-matrix.outputs.limit }}
+      INPUT_OUTPUT_SUBDIR: ${{ needs.prepare-matrix.outputs.output_subdir }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     strategy:
@@ -513,6 +533,9 @@ jobs:
     name: Merge paired results and publish evidence
     needs: [prepare-matrix, run-shard]
     if: always() && needs.prepare-matrix.result == 'success' && needs.run-shard.result == 'success' && needs.prepare-matrix.outputs.live == 'true'
+    env:
+      INPUT_LIMIT: ${{ needs.prepare-matrix.outputs.limit }}
+      INPUT_OUTPUT_SUBDIR: ${{ needs.prepare-matrix.outputs.output_subdir }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

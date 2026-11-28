@@ -1,2 +1,2 @@
-mode=preflight
-Check unmodified Sphinx 8721 targets in independent pytest sessions, using the same official reference gate.
+mode=smoke-5
+Offline evidence: 46196627917 (native lifecycle, exact budget, Docker, all five references). Run the fixed paid five pairs once.
