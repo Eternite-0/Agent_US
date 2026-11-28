@@ -38,7 +38,7 @@ import {
 } from './swebench-docker.js';
 
 export const EXTERNAL_SWEBENCH_ARMS = Object.freeze(
-  new Set(['claude_code', 'codex_cli', 'mini_swe_agent']),
+  new Set(['claude_code', 'codex_cli', 'mini_swe_agent', 'dsh_original', 'dsh_aci']),
 );
 
 export const DEFAULT_TESTBED_SHIM_COMMANDS = Object.freeze([
@@ -1789,6 +1789,18 @@ export function runTestbedShimCli(argv = process.argv.slice(2)) {
     return res.status ?? 1;
   }
 
+  if (cmdName === 'bash') {
+    const commandIndex = args.findIndex((arg) => arg === '-c' || arg === '-lc');
+    const command = commandIndex >= 0 ? String(args[commandIndex + 1] ?? '').trim() : '';
+    if (!command || (cfg.containerId && !isAuthorizedSweBenchCommand(command, {
+      containerMode: true,
+      containerWorkdir: '/testbed',
+    }))) {
+      process.stderr.write('[swebench-anti-cheat] Blocked unauthorized bash command\\n');
+      return 126;
+    }
+  }
+
   if (cmdName === 'python' || cmdName === 'python3' || /^python3\.\d+$/.test(cmdName)) {
     const cIdx = args.findIndex(
       (t) =>
@@ -1972,6 +1984,32 @@ export function buildExternalSweBenchPrompt(instance, { containerMode = false } 
   return parts.join('\n');
 }
 
+export function buildDshSweBenchPrompt(instance, { maxSteps = 60, containerWorkdir = '/testbed' } = {}) {
+  const workdir = String(containerWorkdir || '/testbed').trim() || '/testbed';
+  const parts = [
+    `Repository: ${instance.repo || 'local'}`,
+    `Instance ID: ${instance.instance_id}`,
+    `Base Commit: ${instance.base_commit}`,
+    '',
+    'Problem Statement:',
+    instance.problem_statement,
+  ];
+  if (instance.hints_text) parts.push('', 'Hints:', instance.hints_text);
+  if (instance.test_cmd) parts.push('', `Suggested Test Command: ${instance.test_cmd}`);
+  parts.push(
+    '',
+    'DSH Headless execution contract:',
+    `- Repository files are in the current workspace and are mounted at ${workdir} inside the isolated SWE-bench Docker testbed.`,
+    '- Use DSH native read, edit, write, and apply_patch tools for repository inspection and changes.',
+    `- Run shell commands only through the DSH bash tool; the benchmark bridge executes them inside ${workdir} with network access disabled.`,
+    '- Prefer workspace-relative paths. Do not invoke Docker directly, access the network, inspect Git history or refs, or modify .git metadata.',
+    '- Make the smallest correct fix, run focused repository tests inside the testbed, and leave the patch uncommitted.',
+    `- Requested model-step budget: ${Math.max(1, Number(maxSteps) || 60)} steps. Stop and report partial progress if you reach the budget.`,
+    '- In your final response, list the root cause, changed files, exact test commands, and their exit results. Never claim a test passed unless it exited successfully.',
+  );
+  return parts.join('\\n');
+}
+
 function normalizeExternalSubprocessInvocation(bin, args) {
   if (/\.(?:mjs|cjs|js)$/i.test(bin)) {
     return { execBin: process.execPath, execArgs: [bin, ...args], useShell: false };
@@ -1988,6 +2026,7 @@ function spawnExternalCliWithTimeout({
   timeoutMs,
   maxCaptureBytes = 256 * 1024,
   installHint = '',
+  stdinText = null,
 }) {
   const { execBin, execArgs, useShell } = normalizeExternalSubprocessInvocation(bin, args);
 
@@ -2000,7 +2039,7 @@ function spawnExternalCliWithTimeout({
         shell: useShell,
         windowsHide: true,
         detached: process.platform !== 'win32',
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [stdinText === null ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       });
     } catch (spawnErr) {
       if (spawnErr?.code === 'ENOENT') {
@@ -2014,6 +2053,8 @@ function spawnExternalCliWithTimeout({
       rejectRun(spawnErr);
       return;
     }
+
+    if (stdinText !== null) child.stdin?.end(String(stdinText));
 
     let stdout = '';
     let stderr = '';
@@ -2716,6 +2757,192 @@ async function runMiniSweAgentArm({
  * Executes a single `(instance, externalArm)` trial using `SweBenchMeteringProxy`
  * and host-to-container `/testbed` command shims.
  */
+async function runDshHeadlessArm({
+  arm,
+  instance,
+  workspaceRoot,
+  opts,
+  proxy,
+  shimBinDir,
+  targetModel,
+  timeoutMs,
+  runtimeDeps,
+  baseEnv,
+  liveConfig,
+}) {
+  const normArm = String(arm ?? '').trim().toLowerCase();
+  const homeKey = normArm === 'dsh_original' ? 'DSH_HOME_RAW' : 'DSH_HOME_ACI';
+  const dshHome = String(baseEnv[homeKey] ?? '').trim();
+  if (!dshHome) {
+    const fatal = new Error(`${homeKey} is required for ${normArm}; initialize the isolated DSH profile in the workflow first.`);
+    fatal.isFatalConfigError = true;
+    throw fatal;
+  }
+
+  const profileDir = join(resolve(dshHome), 'profiles', 'headless');
+  const manifestPath = join(profileDir, 'package.json');
+  if (!existsSync(manifestPath)) {
+    const fatal = new Error(`DSH Headless profile is not initialized: ${manifestPath}`);
+    fatal.isFatalConfigError = true;
+    throw fatal;
+  }
+  let manifest;
+  try {
+    manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+  } catch (error) {
+    const fatal = new Error(`Cannot read DSH profile manifest: ${String(error?.message || error)}`);
+    fatal.isFatalConfigError = true;
+    throw fatal;
+  }
+  const dependencies = {
+    ...(manifest.dependencies ?? {}),
+    ...(manifest.devDependencies ?? {}),
+  };
+  const hasAciPlugin = Object.hasOwn(dependencies, 'dsh-plugin-aci');
+  if ((normArm === 'dsh_aci') !== hasAciPlugin) {
+    const fatal = new Error(
+      normArm === 'dsh_aci'
+        ? 'dsh_aci profile is missing the pinned dsh-plugin-aci package'
+        : 'dsh_original profile unexpectedly contains dsh-plugin-aci; baseline contamination detected',
+    );
+    fatal.isFatalConfigError = true;
+    throw fatal;
+  }
+
+  const api = liveConfig?.protocol === 'anthropic' ? 'anthropic-messages' : 'openai-completions';
+  const endpoint = api === 'anthropic-messages' ? proxy.anthropicBaseUrl : proxy.openaiBaseUrl;
+  const profilePatch = [
+    '# Paired DSH SWE-bench profile. Generated per run so the metering proxy port is exact.',
+    '- id: agent-default-model',
+    '  config:',
+    '    provider: swebench',
+    '    model: !!js process.env.SWEBENCH_MODEL',
+    '- id: llm-pi-ai-swebench',
+    "  name: '@deepseek-ai/dsh-llm-pi-ai/provider'",
+    '  config:',
+    '    provider: swebench',
+    '    displayName: SWEBench Metered',
+    '    apiKeyEnv: SWEBENCH_PROXY_API_KEY',
+    '    api: !!js process.env.SWEBENCH_DSH_API',
+    '    baseURL: !!js process.env.SWEBENCH_DSH_ENDPOINT',
+    '    defaultContextWindow: 1000000',
+    '    defaultMaxTokens: 8192',
+    '    timeoutMs: 300000',
+    '    streamIdleTimeoutMs: 300000',
+    '    models:',
+    '      - id: !!js process.env.SWEBENCH_MODEL',
+    '        contextWindow: 1000000',
+    '        maxTokens: 8192',
+    '- id: bash-sandbox',
+    '  disabled: true',
+    '- id: bash-local',
+    "  name: '@deepseek-ai/dsh-bash-local'",
+    '  config:',
+    '    timeoutMs: 300000',
+    '    maxTimeoutMs: 600000',
+    '    maxOutputBytes: 128000',
+    '- id: web',
+    '  disabled: true',
+    '- id: web-search-deepseek',
+    '  disabled: true',
+    '- id: web-deepseek-api',
+    '  disabled: true',
+    '- id: web-fetch-http',
+    '  disabled: true',
+    '- id: tool-web',
+    '  disabled: true',
+    '- id: mcp-resources',
+    '  disabled: true',
+    '- id: tool-plugin-manager',
+    '  disabled: true',
+    '- id: plugin-manager',
+    '  disabled: true',
+    '',
+  ].join('\\n');
+  writeFileSync(join(profileDir, 'cordis.patch.yml'), profilePatch, {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+
+  const sanitized = sanitizeChildEnv(baseEnv, { allowKeys: ['PATH', 'Path'] });
+  const childEnv = {
+    ...sanitized,
+    HOME: baseEnv.HOME || homedir(),
+    USERPROFILE: baseEnv.HOME || homedir(),
+    PATH: buildPathWithPrefix(shimBinDir, baseEnv),
+    DSH_HOME: resolve(dshHome),
+    DSH_PERMISSION_MODE: 'workspace-write',
+    SWEBENCH_MODEL: targetModel,
+    SWEBENCH_DSH_API: api,
+    SWEBENCH_DSH_ENDPOINT: endpoint,
+    SWEBENCH_PROXY_API_KEY: PLACEHOLDER_PROXY_KEY,
+    CI: '1',
+    NO_COLOR: '1',
+  };
+
+  const bin = String(runtimeDeps.dshBin || baseEnv.SWEBENCH_DSH_BIN || 'dsh').trim();
+  const prompt = buildDshSweBenchPrompt(instance, {
+    maxSteps: opts.maxSteps,
+    containerWorkdir: '/testbed',
+  });
+  const res = await spawnExternalCliWithTimeout({
+    bin,
+    args: [
+      '--profile', 'headless',
+      '--json',
+      '--permission-mode', 'workspace-write',
+      '--approval-policy', 'never',
+      '-',
+    ],
+    cwd: workspaceRoot,
+    env: childEnv,
+    timeoutMs,
+    maxCaptureBytes: 16 * 1024 * 1024,
+    stdinText: prompt,
+    installHint: 'Install the pinned @deepseek-ai/dsh CLI version and prepare DSH_HOME_RAW / DSH_HOME_ACI profiles in the GitHub Actions workflow.',
+  });
+
+  const events = [];
+  for (const line of String(res.stdout ?? '').split(/\\r?\\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      events.push(JSON.parse(trimmed));
+    } catch {
+      // Keep parsing later lines; the missing final event will make malformed or truncated streams fail closed.
+    }
+  }
+  const sessionId = events.find(event => event?.type === 'session')?.sessionId ?? null;
+  const final = [...events].reverse().find(event => event?.type === 'final') ?? null;
+  const steps = events.filter(event => event?.type === 'status' && event.phase === 'step_start').length;
+  const toolCallsCount = events.filter(event => event?.type === 'tool_call').length;
+  const stepBudgetExceeded = steps > Math.max(1, Number(opts.maxSteps) || 60);
+  const completed = !res.timedOut && res.exitCode === 0 && final?.reason?.kind === 'completed';
+
+  let error = null;
+  if (res.timedOut) {
+    error = `DSH Headless timed out after ${timeoutMs}ms`;
+  } else if (res.exitCode !== 0) {
+    error = `DSH Headless exited with code ${res.exitCode}: ${summarizeCliFailureOutput(res.stderr, res.stdout, 1200)}`;
+  } else if (!final) {
+    error = `DSH Headless emitted no terminal final event: ${summarizeCliFailureOutput(res.stderr, res.stdout, 1200)}`;
+  } else if (final.reason?.kind !== 'completed') {
+    error = `DSH Headless final reason was ${JSON.stringify(final.reason ?? null)}`;
+  }
+
+  return {
+    status: completed ? 'completed' : 'failed',
+    error,
+    steps,
+    toolCallsCount,
+    sessionId,
+    stepBudgetExceeded,
+    dshVersion: baseEnv.DSH_VERSION ?? null,
+    runtime: 'deepseek-harness-headless',
+    aciEnabled: normArm === 'dsh_aci',
+  };
+}
+
 export async function runExternalSweBenchArm({
   arm,
   instance,
@@ -2762,6 +2989,9 @@ export async function runExternalSweBenchArm({
       containerId: sessionSandbox?.containerId ?? null,
       dockerBin: sessionSandbox?.dockerBin ?? 'docker',
       realGitBin: runtimeDeps.realGitBin ?? null,
+      shimCommands: normArm === 'dsh_original' || normArm === 'dsh_aci'
+        ? [...DEFAULT_TESTBED_SHIM_COMMANDS, 'bash']
+        : DEFAULT_TESTBED_SHIM_COMMANDS,
       env: baseEnv,
     });
 
@@ -2775,6 +3005,7 @@ export async function runExternalSweBenchArm({
       targetModel,
       containerMode,
       timeoutMs,
+      liveConfig,
       runtimeDeps,
       baseEnv,
       warnFn: runtimeDeps.warn ?? console.warn,
@@ -2785,6 +3016,8 @@ export async function runExternalSweBenchArm({
       outcome = await runClaudeCodeArm(driverArgs);
     } else if (normArm === 'codex_cli') {
       outcome = await runCodexCliArm(driverArgs);
+    } else if (normArm === 'dsh_original' || normArm === 'dsh_aci') {
+      outcome = await runDshHeadlessArm({ arm: normArm, ...driverArgs });
     } else {
       outcome = await runMiniSweAgentArm(driverArgs);
     }
@@ -2794,7 +3027,15 @@ export async function runExternalSweBenchArm({
       error: outcome.error ?? null,
       toolCallsCount: Number(outcome.toolCallsCount ?? 0) || 0,
       wallClockMs: Math.max(1, Math.round(performance.now() - started)),
-      metrics: proxy.getMetrics(),
+      sessionId: outcome.sessionId ?? null,
+      runtime: outcome.runtime ?? null,
+      dshVersion: outcome.dshVersion ?? null,
+      aciEnabled: outcome.aciEnabled ?? null,
+      stepBudgetExceeded: outcome.stepBudgetExceeded ?? null,
+      metrics: {
+        ...proxy.getMetrics(),
+        ...(Number.isFinite(Number(outcome.steps)) ? { steps: Number(outcome.steps) } : {}),
+      },
     };
   } finally {
     shimInfo?.cleanup?.();
