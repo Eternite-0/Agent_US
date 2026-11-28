@@ -2856,7 +2856,7 @@ async function runDshHeadlessArm({
     ...(manifest.devDependencies ?? {}),
   };
   if (!Object.hasOwn(dependencies, 'dsh-swebench-step-budget')) {
-    const fatal = new Error(`${homeKey} profile is missing the shared dsh-swebench-step-budget bundle`);
+    const fatal = new Error(`${homeKey} profile is missing the shared dsh-swebench-step-budget dependency`);
     fatal.isFatalConfigError = true;
     throw fatal;
   }
@@ -2865,17 +2865,33 @@ async function runDshHeadlessArm({
     fatal.isFatalConfigError = true;
     throw fatal;
   }
-  const hasAciPlugin = Object.hasOwn(dependencies, 'dsh-plugin-aci');
-  const profilePatchPath = join(profileDir, 'cordis.patch.yml');
-  const installedProfilePatch = existsSync(profilePatchPath) ? readFileSync(profilePatchPath, 'utf8') : '';
-  if (!/dsh-swebench-step-budget/u.test(installedProfilePatch)) {
-    const fatal = new Error(`${homeKey} profile did not compose the shared dsh-swebench-step-budget bundle row`);
+  const profileBundles = manifest.dsh?.profile?.bundles;
+  const hasStepBudgetBundle = Array.isArray(profileBundles)
+    ? profileBundles.includes('dsh-swebench-step-budget')
+    : Object.hasOwn(dependencies, 'dsh-swebench-step-budget');
+  if (!hasStepBudgetBundle) {
+    const fatal = new Error(`${homeKey} profile manifest does not compose the shared dsh-swebench-step-budget bundle`);
     fatal.isFatalConfigError = true;
     throw fatal;
   }
-  const hasAciGovernance = /\baci-governance\b/u.test(installedProfilePatch);
-  const disablesNativeCompaction = /- id: compaction-basic\s+disabled: true/u.test(installedProfilePatch);
-  const disablesNativePruner = /- id: tool-result-pruner\s+disabled: true/u.test(installedProfilePatch);
+  const hasAciPlugin = Object.hasOwn(dependencies, 'dsh-plugin-aci');
+  const profilePatchPath = join(profileDir, 'cordis.patch.yml');
+  const installedProfilePatch = existsSync(profilePatchPath) ? readFileSync(profilePatchPath, 'utf8') : '';
+  const effectiveConfigKey = normArm === 'dsh_original'
+    ? 'SWEBENCH_DSH_RAW_CONFIG'
+    : 'SWEBENCH_DSH_ACI_CONFIG';
+  const effectiveConfigPath = String(baseEnv[effectiveConfigKey] ?? '').trim();
+  if (effectiveConfigPath && !existsSync(effectiveConfigPath)) {
+    const fatal = new Error(`${homeKey} effective DSH config evidence is missing: ${effectiveConfigPath}`);
+    fatal.isFatalConfigError = true;
+    throw fatal;
+  }
+  const profileEvidence = effectiveConfigPath
+    ? readFileSync(effectiveConfigPath, 'utf8')
+    : installedProfilePatch;
+  const hasAciGovernance = /\\baci-governance\\b/u.test(profileEvidence);
+  const disablesNativeCompaction = /- id: compaction-basic\\s+[\\s\\S]{0,160}?disabled: true/u.test(profileEvidence);
+  const disablesNativePruner = /- id: tool-result-pruner\\s+[\\s\\S]{0,160}?disabled: true/u.test(profileEvidence);
   if ((normArm === 'dsh_aci') !== hasAciPlugin || (normArm === 'dsh_aci') !== hasAciGovernance) {
     const fatal = new Error(
       normArm === 'dsh_aci'
