@@ -258,7 +258,7 @@ describe('SWE-bench Cloud Benchmark GitHub Actions Workflow (3.2c)', () => {
     assert.ok(shardBlock.includes('Setup Node.js 24.22.3 for DSH runtime'));
     assert.ok(shardBlock.includes('Install pinned DSH Headless runtime and paired profiles'));
     assert.ok(shardBlock.includes('dsh-swebench-step-budget'));
-    assert.ok(shardBlock.includes('dsh-aci use-preset standard-aci'));
+    assert.ok(shardBlock.includes("grep -q 'aci-governance'"));
     assert.ok(shardBlock.includes('DSH_HOME_RAW=$RAW_HOME'));
     assert.ok(shardBlock.includes('SWEBENCH_DSH_BIN'));
     assert.ok(shardBlock.includes("HF_HUB_DISABLE_TELEMETRY: '1'"));
