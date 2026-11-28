@@ -1,0 +1,18 @@
+{
+  "name": "dsh-swebench-step-budget",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Hard per-task step budget for paired Agent_US SWE-bench runs on DeepSeek Harness.",
+  "main": "./index.js",
+  "dsh": {
+    "description": "Rejects the first agent step beyond the SWE-bench task budget.",
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.0 <0.3.0",
+    "node": ">=22.0.0"
+  }
+}
