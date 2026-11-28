@@ -1,2 +1,2 @@
 mode=preflight
-Real DSH two-arm runner and metering test against a local fixture; no paid model requests.
+Verify both native confined DSH profiles without a model account.

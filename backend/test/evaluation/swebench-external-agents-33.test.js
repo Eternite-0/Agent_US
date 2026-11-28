@@ -491,7 +491,6 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
       version: '0.0.0',
       dependencies: {
         'dsh-swebench-step-budget': 'file:../../../../repo/backend/scripts/dsh-swebench-step-budget',
-        '@deepseek-ai/dsh-bash-local': '0.2.3-alpha.3',
       },
     }, null, 2), 'utf8');
     const rawProfilePatch = [
@@ -506,7 +505,6 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
       version: '0.0.0',
       dependencies: {
         'dsh-swebench-step-budget': 'file:../../../../repo/backend/scripts/dsh-swebench-step-budget',
-        '@deepseek-ai/dsh-bash-local': '0.2.3-alpha.3',
         'dsh-plugin-aci': 'https://github.com/Eternite-0/dsh-plugin-aci/releases/download/v0.1.0/dsh-plugin-aci-0.1.0.tgz',
       },
     }, null, 2), 'utf8');
@@ -622,8 +620,8 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
       assert.match(overlay, /@deepseek-ai\/dsh-llm-pi-ai\/provider/);
       assert.match(overlay, /provider: swebench/);
       assert.match(overlay, /SWEBENCH_DSH_ENDPOINT/);
-      assert.match(overlay, /@deepseek-ai\/dsh-bash-local/);
-      assert.match(overlay, /- id: bash-sandbox\s+disabled: true/);
+      assert.match(overlay, /- id: bash-sandbox\s+config:/);
+      assert.doesNotMatch(overlay, /dsh-bash-local|bash-sandbox\s+disabled: true/);
       assert.doesNotMatch(overlay, /aci-governance|compaction-basic|tool-result-pruner/);
     }
     assert.equal(buildDshSweBenchPatch(), rawDynamicPatch);

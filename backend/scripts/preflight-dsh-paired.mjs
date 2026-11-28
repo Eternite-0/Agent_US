@@ -10,7 +10,11 @@ const [evidencePath] = process.argv.slice(2);
 if (!evidencePath) throw new Error('Expected evidence file path');
 const model = process.env.INPUT_MODEL || 'deepseek-v4.1-flash';
 const observations = [];
+const issues = [];
+const marker = 'dsh-offline-shell-canary';
 let sent = 0;
+let requestWithinArm = 0;
+let toolResultObserved = false;
 const fixture = createServer(async (req, res) => {
   try {
     let text = '';
@@ -21,21 +25,31 @@ const fixture = createServer(async (req, res) => {
       return;
     }
     sent++;
-    const head = { id: 'chatcmpl-offline', created: 1, model };
-    const content = 'Offline preflight completed.';
+    requestWithinArm++;
+    const tool = requestWithinArm === 1;
+    if (!tool) {
+      toolResultObserved ||= (body.messages ?? []).some(
+        m => m.role === 'tool' && JSON.stringify(m.content).includes(marker),
+      );
+    }
+    const head = { id: `chatcmpl-offline-${sent}`, created: 1, model };
+    const call = { id: `call_offline_${sent}`, type: 'function',
+      function: { name: 'bash', arguments: JSON.stringify({ command: `printf '%s\\n' '${marker}'` }) } };
+    const message = tool ? { role: 'assistant', tool_calls: [call] } : { role: 'assistant', content: 'Offline preflight completed.' };
+    const finishReason = tool ? 'tool_calls' : 'stop';
     const usage = { prompt_tokens: 24, completion_tokens: 5, total_tokens: 29, prompt_tokens_details: { cached_tokens: 0 } };
     if (body.stream === true) {
       const event = (choices, extra = {}) => ({ ...head, object: 'chat.completion.chunk', choices, ...extra });
       const events = [
-        event([{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }]),
-        event([{ index: 0, delta: {}, finish_reason: 'stop' }]),
+        event([{ index: 0, delta: tool ? { role: 'assistant', tool_calls: [{ index: 0, ...call }] } : message, finish_reason: null }]),
+        event([{ index: 0, delta: {}, finish_reason: finishReason }]),
         event([], { usage }),
       ];
       res.writeHead(200, { 'content-type': 'text/event-stream' });
       res.end(events.map(item => `data: ${JSON.stringify(item)}\n\n`).join('') + 'data: [DONE]\n\n');
     } else {
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
-        ...head, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }], usage,
+        ...head, object: 'chat.completion', choices: [{ index: 0, message, finish_reason: finishReason }], usage,
       }));
     }
   } catch {
@@ -51,33 +65,40 @@ try {
     const workspaceRoot = mkdtempSync(join(tmpdir(), 'dsh-paired-offline-'));
     try {
       const before = sent;
+      requestWithinArm = 0;
+      toolResultObserved = false;
       const result = await runExternalSweBenchArm({
         arm, workspaceRoot,
         instance: { instance_id: 'synthetic-offline-only', repo: 'offline/fixture', base_commit: 'HEAD',
-          problem_statement: 'Reply with a short text only. Do not call tools or modify anything.' },
+          problem_statement: 'Run the read-only shell canary and report the result. Do not modify files.' },
         opts: { model, maxSteps: 3, turnTimeoutMs: 90_000 },
         liveConfig: { model, protocol: 'openai', endpoint, apiKey: 'offline-fixture-no-secret' },
       });
-      const { runtime, sessionId, status, error, aciEnabled, stepBudgetExceeded, metrics } = result;
-      observations.push({ arm, runtime, sessionId, status, error, aciEnabled, stepBudgetExceeded, metrics, fixtureRequests: sent - before });
+      const { runtime, sessionId, status, error, aciEnabled, stepBudgetExceeded, toolCallsCount, metrics } = result;
+      observations.push({ arm, runtime, sessionId, status, error, aciEnabled, stepBudgetExceeded, metrics, fixtureRequests: sent - before, toolCallsCount, toolResultObserved });
       assert.equal(status, 'completed', error ?? `${arm}: incomplete session`);
       assert.equal(runtime, 'deepseek-harness-headless');
       assert.equal(aciEnabled, arm === 'dsh_aci');
       assert.ok(sessionId && metrics.steps > 0 && !stepBudgetExceeded, `${arm}: missing run evidence`);
-      assert.ok(sent > before && metrics.providerRequests === sent - before, `${arm}: request counts differ`);
+      assert.equal(sent - before, 2, `${arm}: expected two fixture requests`);
+      assert.equal(metrics.providerRequests, 2, `${arm}: request counts differ`);
+      assert.ok(toolCallsCount > 0 && toolResultObserved, `${arm}: native shell tool loop did not return the canary`);
       assert.ok(metrics.requests.some(r => r.statusCode === 200 && r.rawUsage?.prompt_tokens === 24));
       assert.equal(metrics.inputTokens, 24 * metrics.providerRequests);
       assert.equal(metrics.outputTokens, 5 * metrics.providerRequests);
       assert.equal(metrics.cacheReportedRequests, metrics.providerRequests);
       assert.equal(metrics.cacheHitRate, 0);
+    } catch (error) {
+      issues.push({ arm, message: error.message });
     } finally {
       rmSync(workspaceRoot, { recursive: true, force: true });
     }
   }
+  assert.equal(issues.length, 0, JSON.stringify(issues));
   assert.notEqual(observations[0].sessionId, observations[1].sessionId, 'arms reused a session');
   console.log('Both real DSH profiles completed against the local fixture; no provider account was used.');
 } finally {
-  writeFileSync(evidencePath, JSON.stringify({ source: 'synthetic-loopback-not-benchmark', observations }, null, 2));
+  writeFileSync(evidencePath, JSON.stringify({ source: 'synthetic-loopback-not-benchmark', observations, issues }, null, 2));
   fixture.closeAllConnections();
   if (fixture.listening) await new Promise(resolve => fixture.close(resolve));
 }

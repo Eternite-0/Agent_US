@@ -137,6 +137,10 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             if grep -Fxq 'mode=smoke-1' benchmark-trigger.txt; then LIVE=true; fi
           elif [ "$DISPATCH_LIVE" = true ]; then LIVE=true; fi
+          if [ "$LIVE" = true ]; then
+            echo "::error::Live runs are paused until the confined testbed command bridge is verified."
+            exit 1
+          fi
           printf 'live=%s\n' "$LIVE" >> "$GITHUB_OUTPUT"
 
       - name: Validate benchmark inputs
@@ -268,13 +272,11 @@ jobs:
           chmod 0644 "$STEP_TARBALL"
           sha256sum "$STEP_TARBALL" > "$RUNNER_TEMP/step-budget-plugin.sha256"
 
-          # The raw arm receives only the shared benchmark budget and the unconfined
-          # Bash executor. The ACI arm additionally receives the pinned ACI bundle.
+          # Both arms retain the native confined Bash executor.
+          # The ACI arm additionally receives the pinned ACI bundle.
           DSH_HOME="$RAW_HOME" dsh plugin --profile headless add "$STEP_TARBALL"
-          DSH_HOME="$RAW_HOME" dsh plugin --profile headless add "@deepseek-ai/dsh-bash-local@${DSH_VERSION}"
           DSH_HOME="$ACI_HOME" dsh plugin --profile headless add "$ACI_TARBALL"
           DSH_HOME="$ACI_HOME" dsh plugin --profile headless add "$STEP_TARBALL"
-          DSH_HOME="$ACI_HOME" dsh plugin --profile headless add "@deepseek-ai/dsh-bash-local@${DSH_VERSION}"
 
           DSH_HOME="$RAW_HOME" dsh --profile headless --dump-config > "$RUNNER_TEMP/dsh-original-config.yml"
           DSH_HOME="$ACI_HOME" dsh --profile headless --dump-config > "$RUNNER_TEMP/dsh-aci-config.yml"
@@ -326,7 +328,7 @@ jobs:
           SWEBENCH_MODEL="$INPUT_MODEL" SWEBENCH_DSH_API=openai-completions SWEBENCH_DSH_ENDPOINT=http://127.0.0.1:9/v1 SWEBENCH_PROXY_API_KEY=sk-preflight DSH_PERMISSION_MODE=workspace-write DSH_HOME="$ACI_HOME" dsh --profile headless --patch "$RUNNER_TEMP/dsh-swebench-overlay.yml" --dump-config > "$RUNNER_TEMP/dsh-aci-effective.yml"
           for CONFIG in "$RUNNER_TEMP/dsh-original-effective.yml" "$RUNNER_TEMP/dsh-aci-effective.yml"; do
             grep -q '@deepseek-ai/dsh-llm-pi-ai/provider' "$CONFIG"
-            grep -q '@deepseek-ai/dsh-bash-local' "$CONFIG"
+            grep -q '@deepseek-ai/dsh-bash-sandbox' "$CONFIG"
           done
           if grep -q 'aci-governance' "$RUNNER_TEMP/dsh-original-effective.yml"; then
             echo "::error::Original DSH effective config unexpectedly contains ACI governance"
@@ -344,10 +346,9 @@ jobs:
           if ! id -u "$DSH_RUN_USER" >/dev/null 2>&1; then
             sudo useradd --create-home --shell /bin/bash "$DSH_RUN_USER"
           fi
-          sudo usermod -aG docker "$DSH_RUN_USER"
           sudo chmod 755 "$DSH_RUN_HOME"
-          if ! sudo -n -u "$DSH_RUN_USER" -- /usr/bin/id -nG | tr ' ' '\n' | grep -qx docker; then
-            echo "::error::The isolated DSH worker user is not in the docker group"
+          if sudo -n -u "$DSH_RUN_USER" -- /usr/bin/id -nG | tr ' ' '\n' | grep -qx docker; then
+            echo "::error::The DSH worker must not have access to the host Docker daemon"
             exit 1
           fi
 

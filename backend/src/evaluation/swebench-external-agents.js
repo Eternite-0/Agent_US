@@ -2814,15 +2814,12 @@ export function buildDshSweBenchPatch() {
     '          - id: !!js process.env.SWEBENCH_MODEL',
     '            contextWindow: 1000000',
     '            maxTokens: 8192',
-    '    - id: bash',
-    "      name: '@deepseek-ai/dsh-bash-local'",
-    '      config:',
-    '        cwd: !!js process.cwd()',
-    '        timeoutMs: 300000',
-    '        maxTimeoutMs: 600000',
-    '        maxOutputBytes: 128000',
     '- id: bash-sandbox',
-    '  disabled: true',
+    '  config:',
+    '    cwd: !!js process.cwd()',
+    '    timeoutMs: 300000',
+    '    maxTimeoutMs: 600000',
+    '    maxOutputBytes: 128000',
     '- id: web',
     '  disabled: true',
     '- id: web-search-deepseek',
@@ -2886,11 +2883,6 @@ async function runDshHeadlessArm({
   };
   if (!Object.hasOwn(dependencies, 'dsh-swebench-step-budget')) {
     const fatal = new Error(`${homeKey} profile is missing the shared dsh-swebench-step-budget dependency`);
-    fatal.isFatalConfigError = true;
-    throw fatal;
-  }
-  if (!Object.hasOwn(dependencies, '@deepseek-ai/dsh-bash-local')) {
-    const fatal = new Error(`${homeKey} profile is missing @deepseek-ai/dsh-bash-local for the SWE-bench testbed bridge`);
     fatal.isFatalConfigError = true;
     throw fatal;
   }
