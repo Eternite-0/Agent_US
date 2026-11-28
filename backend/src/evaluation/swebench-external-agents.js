@@ -2799,6 +2799,11 @@ async function runDshHeadlessArm({
     ...(manifest.dependencies ?? {}),
     ...(manifest.devDependencies ?? {}),
   };
+  if (!Object.hasOwn(dependencies, 'dsh-swebench-step-budget')) {
+    const fatal = new Error(`${homeKey} profile is missing the shared dsh-swebench-step-budget bundle`);
+    fatal.isFatalConfigError = true;
+    throw fatal;
+  }
   const hasAciPlugin = Object.hasOwn(dependencies, 'dsh-plugin-aci');
   if ((normArm === 'dsh_aci') !== hasAciPlugin) {
     const fatal = new Error(
@@ -2977,7 +2982,9 @@ async function runDshHeadlessArm({
   const steps = events.filter(event => event?.type === 'status' && event.phase === 'step_start').length;
   const toolCallsCount = events.filter(event => event?.type === 'tool_call').length;
   const maxSteps = Math.max(1, Number(opts.maxSteps) || 60);
-  const stepBudgetExceeded = stepBudgetRecord !== null || steps > maxSteps;
+  const stepBudgetExceeded = stepBudgetRecord !== null
+    || steps > maxSteps
+    || (final?.reason?.kind === 'blocked' && steps >= maxSteps);
   const completed = !res.timedOut && res.exitCode === 0 && final?.reason?.kind === 'completed' && !stepBudgetExceeded;
 
   let error = null;
