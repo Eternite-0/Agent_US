@@ -2889,9 +2889,16 @@ async function runDshHeadlessArm({
   const profileEvidence = effectiveConfigPath
     ? readFileSync(effectiveConfigPath, 'utf8')
     : installedProfilePatch;
-  const hasAciGovernance = /\\baci-governance\\b/u.test(profileEvidence);
-  const disablesNativeCompaction = /- id: compaction-basic\\s+[\\s\\S]{0,160}?disabled: true/u.test(profileEvidence);
-  const disablesNativePruner = /- id: tool-result-pruner\\s+[\\s\\S]{0,160}?disabled: true/u.test(profileEvidence);
+  const hasAciGovernance = profileEvidence.includes('aci-governance');
+  const hasDisabledRow = (id) => {
+    const rowStart = profileEvidence.indexOf(`- id: ${id}`);
+    if (rowStart < 0) return false;
+    const nextRow = profileEvidence.indexOf(String.fromCharCode(10) + '- id:', rowStart + 1);
+    const row = profileEvidence.slice(rowStart, nextRow < 0 ? undefined : nextRow);
+    return row.includes('disabled: true');
+  };
+  const disablesNativeCompaction = hasDisabledRow('compaction-basic');
+  const disablesNativePruner = hasDisabledRow('tool-result-pruner');
   if ((normArm === 'dsh_aci') !== hasAciPlugin || (normArm === 'dsh_aci') !== hasAciGovernance) {
     const fatal = new Error(
       normArm === 'dsh_aci'
