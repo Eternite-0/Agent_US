@@ -2874,8 +2874,8 @@ async function runDshHeadlessArm({
     throw fatal;
   }
   const hasAciGovernance = /\baci-governance\b/u.test(installedProfilePatch);
-  const disablesNativeCompaction = /- id: compaction-basic\s+disabled: true/u.test(installedProfilePatch);
-  const disablesNativePruner = /- id: tool-result-pruner\s+disabled: true/u.test(installedProfilePatch);
+  const disablesNativeCompaction = /\- id: compaction-basic\s+disabled: true/u.test(installedProfilePatch);
+  const disablesNativePruner = /\- id: tool-result-pruner\s+disabled: true/u.test(installedProfilePatch);
   if ((normArm === 'dsh_aci') !== hasAciPlugin || (normArm === 'dsh_aci') !== hasAciGovernance) {
     const fatal = new Error(
       normArm === 'dsh_aci'
