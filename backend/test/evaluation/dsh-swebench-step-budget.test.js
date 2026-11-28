@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createStepBudgetListener } from '../../scripts/dsh-swebench-step-budget/index.js';
 
 test('DSH step budget admits the configured limit and rejects only the next step', () => {
@@ -41,3 +42,10 @@ test('DSH step budget normalizes invalid limits to a safe default', () => {
   assert.deepEqual(exceeded, [{ maxSteps: 60, attemptedStep: 61, turn: 2 }]);
 });
 
+
+test('DSH bundle patch inserts the hard budget plugin into each profile', () => {
+  const patch = readFileSync(new URL('../../scripts/dsh-swebench-step-budget/cordis.patch.yml', import.meta.url), 'utf8');
+  assert.match(patch, /^- insert:/m);
+  assert.match(patch, /id: swebench-step-budget/);
+  assert.match(patch, /name: 'dsh-swebench-step-budget'/);
+});
