@@ -2811,7 +2811,7 @@ export function buildDshSweBenchPatch() {
     '- id: plugin-manager',
     '  disabled: true',
     '',
-  ].join('\\n');
+  ].join('\n');
 }
 
 async function runDshHeadlessArm({
@@ -2868,9 +2868,9 @@ async function runDshHeadlessArm({
   const hasAciPlugin = Object.hasOwn(dependencies, 'dsh-plugin-aci');
   const profilePatchPath = join(profileDir, 'cordis.patch.yml');
   const installedProfilePatch = existsSync(profilePatchPath) ? readFileSync(profilePatchPath, 'utf8') : '';
-  const hasAciGovernance = /\\baci-governance\\b/u.test(installedProfilePatch);
-  const disablesNativeCompaction = /- id: compaction-basic\\s+disabled: true/u.test(installedProfilePatch);
-  const disablesNativePruner = /- id: tool-result-pruner\\s+disabled: true/u.test(installedProfilePatch);
+  const hasAciGovernance = /\baci-governance\b/u.test(installedProfilePatch);
+  const disablesNativeCompaction = /- id: compaction-basic\s+disabled: true/u.test(installedProfilePatch);
+  const disablesNativePruner = /- id: tool-result-pruner\s+disabled: true/u.test(installedProfilePatch);
   if ((normArm === 'dsh_aci') !== hasAciPlugin || (normArm === 'dsh_aci') !== hasAciGovernance) {
     const fatal = new Error(
       normArm === 'dsh_aci'
