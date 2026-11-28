@@ -499,7 +499,7 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
       '    - id: swebench-step-budget',
       "      name: 'dsh-swebench-step-budget'",
       '',
-    ].join('\\n');
+    ].join(String.fromCharCode(10));
     writeFileSync(join(rawProfile, 'cordis.patch.yml'), rawProfilePatch, 'utf8');
     writeFileSync(join(aciProfile, 'package.json'), JSON.stringify({
       name: 'headless',
@@ -521,7 +521,7 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
       '    - id: swebench-step-budget',
       "      name: 'dsh-swebench-step-budget'",
       '',
-    ].join('\\n');
+    ].join(String.fromCharCode(10));
     writeFileSync(join(aciProfile, 'cordis.patch.yml'), aciProfilePatch, 'utf8');
 
     const fakeDsh = join(tmpRoot, 'fake-dsh.mjs');
