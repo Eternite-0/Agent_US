@@ -573,6 +573,8 @@ describe('Agent_US 3.3 External Agents Benchmark Framework', () => {
     assert.match(aciPatch, /default: standard-aci/);
     assert.match(aciPatch, /provider: swebench/);
     assert.match(aciPatch, /SWEBENCH_DSH_ENDPOINT/);
+    assert.match(aciPatch, /mode: auto/);
+    assert.doesNotMatch(rawPatch, /aci-governance/);
   });
 
   test('SweBenchMeteringProxy locks model, forwards auth, handles count_tokens, and meters SSE + JSON tokens across both protocols + /v1/responses', async () => {
