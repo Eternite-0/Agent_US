@@ -1,0 +1,8 @@
+Trigger paired DSH Original vs DSH+ACI smoke-5 evaluation after profile-validation regex fix.
+subset=smoke-5
+shards=1
+model=deepseek-v4.1-flash
+protocol=openai
+max_steps=60
+timeout_minutes=15
+commit_results=false
