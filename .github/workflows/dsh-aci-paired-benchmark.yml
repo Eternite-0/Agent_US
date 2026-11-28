@@ -75,6 +75,11 @@ on:
         required: true
         type: boolean
         default: false
+  push:
+    branches:
+      - benchmark/dsh-aci-paired-20261129
+    paths:
+      - benchmark-trigger.txt
 
 permissions:
   contents: read
@@ -90,6 +95,16 @@ env:
   DSH_RUN_HOME: /home/dshbench
   HF_HUB_DISABLE_TELEMETRY: '1'
   PYTHONUNBUFFERED: '1'
+  INPUT_SUBSET: ${{ inputs.subset || 'smoke-5' }}
+  INPUT_SHARDS: ${{ inputs.shards || '1' }}
+  INPUT_MODEL: ${{ inputs.model || 'deepseek-v4.1-flash' }}
+  INPUT_PROTOCOL: ${{ inputs.protocol || 'openai' }}
+  INPUT_MAX_STEPS: ${{ inputs.max_steps || '60' }}
+  INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes || '15' }}
+  INPUT_LIMIT: ${{ inputs.limit || '' }}
+  INPUT_OUTPUT_SUBDIR: ${{ inputs.output_subdir || 'dsh-aci-paired-smoke' }}
+  INPUT_RESUME: ${{ inputs.resume == true && 'true' || 'false' }}
+  INPUT_COMMIT_RESULTS: ${{ inputs.commit_results == true && 'true' || 'false' }}
 
 jobs:
   prepare-matrix:
@@ -105,12 +120,12 @@ jobs:
         env:
           SWEBENCH_API_KEY: ${{ secrets.SWEBENCH_API_KEY }}
           SWEBENCH_ENDPOINT: ${{ secrets.SWEBENCH_ENDPOINT }}
-          INPUT_SUBSET: ${{ inputs.subset }}
-          INPUT_SHARDS: ${{ inputs.shards }}
-          INPUT_MAX_STEPS: ${{ inputs.max_steps }}
-          INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
-          INPUT_OUTPUT_SUBDIR: ${{ inputs.output_subdir }}
-          INPUT_LIMIT: ${{ inputs.limit }}
+          INPUT_SUBSET: ${{ env.INPUT_SUBSET }}
+          INPUT_SHARDS: ${{ env.INPUT_SHARDS }}
+          INPUT_MAX_STEPS: ${{ env.INPUT_MAX_STEPS }}
+          INPUT_TIMEOUT_MINUTES: ${{ env.INPUT_TIMEOUT_MINUTES }}
+          INPUT_OUTPUT_SUBDIR: ${{ env.INPUT_OUTPUT_SUBDIR }}
+          INPUT_LIMIT: ${{ env.INPUT_LIMIT }}
         run: |
           set -euo pipefail
           if [ -z "${SWEBENCH_API_KEY:-}" ]; then
@@ -223,11 +238,18 @@ jobs:
           mkdir -p "$RAW_HOME" "$ACI_HOME"
 
           DSH_HOME="$RAW_HOME" dsh --profile headless --help >/dev/null
-          DSH_HOME="$ACI_HOME" dsh plugin --profile headless add "$ACI_TARBALL"
           DSH_HOME="$ACI_HOME" dsh --profile headless --help >/dev/null
 
-          DSH_HOME="$RAW_HOME" dsh --dump-config --profile headless > "$RUNNER_TEMP/dsh-original-config.yml"
-          DSH_HOME="$ACI_HOME" dsh --dump-config --profile headless > "$RUNNER_TEMP/dsh-aci-config.yml"
+          # The raw arm receives only the shared benchmark budget and the unconfined
+          # Bash executor. The ACI arm additionally receives the pinned ACI bundle.
+          DSH_HOME="$RAW_HOME" dsh plugin --profile headless add "$GITHUB_WORKSPACE/backend/scripts/dsh-swebench-step-budget"
+          DSH_HOME="$RAW_HOME" dsh plugin --profile headless add "@deepseek-ai/dsh-bash-local@${DSH_VERSION}"
+          DSH_HOME="$ACI_HOME" dsh plugin --profile headless add "$ACI_TARBALL"
+          DSH_HOME="$ACI_HOME" dsh plugin --profile headless add "$GITHUB_WORKSPACE/backend/scripts/dsh-swebench-step-budget"
+          DSH_HOME="$ACI_HOME" dsh plugin --profile headless add "@deepseek-ai/dsh-bash-local@${DSH_VERSION}"
+
+          DSH_HOME="$RAW_HOME" dsh --profile headless --dump-config > "$RUNNER_TEMP/dsh-original-config.yml"
+          DSH_HOME="$ACI_HOME" dsh --profile headless --dump-config > "$RUNNER_TEMP/dsh-aci-config.yml"
 
           if grep -q 'dsh-plugin-aci' "$RUNNER_TEMP/dsh-original-config.yml"; then
             echo "::error::Original DSH baseline unexpectedly loaded dsh-plugin-aci"
@@ -241,8 +263,49 @@ jobs:
             echo "::error::Original DSH baseline did not include native compaction-basic"
             exit 1
           fi
-          if ! grep -q 'compaction-basic' "$RUNNER_TEMP/dsh-aci-config.yml"; then
-            echo "::error::DSH + ACI composition did not expose the compaction-basic override"
+          if ! grep -q 'dsh-swebench-step-budget' "$RUNNER_TEMP/dsh-original-config.yml" || ! grep -q 'dsh-swebench-step-budget' "$RUNNER_TEMP/dsh-aci-config.yml"; then
+            echo "::error::The shared hard step-budget plugin is missing from one DSH profile"
+            exit 1
+          fi
+          if ! grep -q '@deepseek-ai/dsh-bash-local' "$RUNNER_TEMP/dsh-original-config.yml" || ! grep -q '@deepseek-ai/dsh-bash-local' "$RUNNER_TEMP/dsh-aci-config.yml"; then
+            echo "::error::The local Bash bridge package is missing from one DSH profile"
+            exit 1
+          fi
+          if ! grep -A2 -E '^- id: compaction-basic$' "$RUNNER_TEMP/dsh-aci-config.yml" | grep -q 'disabled: true'; then
+            echo "::error::DSH + ACI must disable native compaction-basic"
+            exit 1
+          fi
+          if ! grep -A2 -E '^- id: tool-result-pruner$' "$RUNNER_TEMP/dsh-aci-config.yml" | grep -q 'disabled: true'; then
+            echo "::error::DSH + ACI must disable native tool-result-pruner"
+            exit 1
+          fi
+          if grep -A2 -E '^- id: compaction-basic$' "$RUNNER_TEMP/dsh-original-config.yml" | grep -q 'disabled: true'; then
+            echo "::error::Original DSH baseline must retain native compaction-basic"
+            exit 1
+          fi
+          if grep -A2 -E '^- id: tool-result-pruner$' "$RUNNER_TEMP/dsh-original-config.yml" | grep -q 'disabled: true'; then
+            echo "::error::Original DSH baseline must retain native tool-result-pruner"
+            exit 1
+          fi
+
+          # Validate the exact per-run overlay used by the DSH launcher before any task starts.
+          SWEBENCH_MODEL="$INPUT_MODEL" SWEBENCH_DSH_API=openai-completions SWEBENCH_DSH_ENDPOINT=http://127.0.0.1:9/v1 SWEBENCH_PROXY_API_KEY=sk-preflight node --input-type=module <<'EOF'
+          import { writeFileSync } from 'node:fs';
+          import { buildDshSweBenchPatch } from './backend/src/evaluation/swebench-external-agents.js';
+          writeFileSync(process.env.RUNNER_TEMP + '/dsh-swebench-overlay.yml', buildDshSweBenchPatch(), 'utf8');
+          EOF
+          SWEBENCH_MODEL="$INPUT_MODEL" SWEBENCH_DSH_API=openai-completions SWEBENCH_DSH_ENDPOINT=http://127.0.0.1:9/v1 SWEBENCH_PROXY_API_KEY=sk-preflight DSH_PERMISSION_MODE=workspace-write DSH_HOME="$RAW_HOME" dsh --profile headless --patch "$RUNNER_TEMP/dsh-swebench-overlay.yml" --dump-config > "$RUNNER_TEMP/dsh-original-effective.yml"
+          SWEBENCH_MODEL="$INPUT_MODEL" SWEBENCH_DSH_API=openai-completions SWEBENCH_DSH_ENDPOINT=http://127.0.0.1:9/v1 SWEBENCH_PROXY_API_KEY=sk-preflight DSH_PERMISSION_MODE=workspace-write DSH_HOME="$ACI_HOME" dsh --profile headless --patch "$RUNNER_TEMP/dsh-swebench-overlay.yml" --dump-config > "$RUNNER_TEMP/dsh-aci-effective.yml"
+          for CONFIG in "$RUNNER_TEMP/dsh-original-effective.yml" "$RUNNER_TEMP/dsh-aci-effective.yml"; do
+            grep -q '@deepseek-ai/dsh-llm-pi-ai/provider' "$CONFIG"
+            grep -q '@deepseek-ai/dsh-bash-local' "$CONFIG"
+          done
+          if grep -q 'aci-governance' "$RUNNER_TEMP/dsh-original-effective.yml"; then
+            echo "::error::Original DSH effective config unexpectedly contains ACI governance"
+            exit 1
+          fi
+          if ! grep -q 'aci-governance' "$RUNNER_TEMP/dsh-aci-effective.yml"; then
+            echo "::error::DSH + ACI effective config is missing ACI governance"
             exit 1
           fi
 
@@ -264,8 +327,8 @@ jobs:
         shell: bash
         env:
           SHARD_INDEX: ${{ matrix.shard }}
-          INPUT_RESUME: ${{ inputs.resume }}
-          INPUT_OUTPUT_SUBDIR: ${{ inputs.output_subdir }}
+          INPUT_RESUME: ${{ env.INPUT_RESUME }}
+          INPUT_OUTPUT_SUBDIR: ${{ env.INPUT_OUTPUT_SUBDIR }}
         run: |
           set -euo pipefail
           SHARD_DIR="/tmp/dsh-aci-out/shard-$SHARD_INDEX"
@@ -280,15 +343,15 @@ jobs:
         env:
           SWEBENCH_API_KEY: ${{ secrets.SWEBENCH_API_KEY }}
           SWEBENCH_ENDPOINT: ${{ secrets.SWEBENCH_ENDPOINT }}
-          SWEBENCH_PROTOCOL: ${{ inputs.protocol }}
+          SWEBENCH_PROTOCOL: ${{ env.INPUT_PROTOCOL }}
           SHARD_INDEX: ${{ matrix.shard }}
-          INPUT_SUBSET: ${{ inputs.subset }}
-          INPUT_SHARDS: ${{ inputs.shards }}
-          INPUT_MODEL: ${{ inputs.model }}
-          INPUT_MAX_STEPS: ${{ inputs.max_steps }}
-          INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
-          INPUT_LIMIT: ${{ inputs.limit }}
-          INPUT_RESUME: ${{ inputs.resume }}
+          INPUT_SUBSET: ${{ env.INPUT_SUBSET }}
+          INPUT_SHARDS: ${{ env.INPUT_SHARDS }}
+          INPUT_MODEL: ${{ env.INPUT_MODEL }}
+          INPUT_MAX_STEPS: ${{ env.INPUT_MAX_STEPS }}
+          INPUT_TIMEOUT_MINUTES: ${{ env.INPUT_TIMEOUT_MINUTES }}
+          INPUT_LIMIT: ${{ env.INPUT_LIMIT }}
+          INPUT_RESUME: ${{ env.INPUT_RESUME }}
         run: |
           set -euo pipefail
           DATASET_ALIAS="${{ needs.prepare-matrix.outputs.dataset_alias }}"
@@ -300,7 +363,6 @@ jobs:
             --shard "${SHARD_INDEX}/${INPUT_SHARDS}"
             --arms dsh_original,dsh_aci
             --model "$INPUT_MODEL"
-            --protocol "$SWEBENCH_PROTOCOL"
             --no-use-app-pool
             --docker-preset epoch
             --pull missing
@@ -365,7 +427,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_name }}
-          persist-credentials: ${{ inputs.commit_results }}
+          persist-credentials: ${{ env.INPUT_COMMIT_RESULTS }}
 
       - name: Setup Node.js 24
         uses: actions/setup-node@v4
@@ -389,11 +451,11 @@ jobs:
       - name: Merge shard outputs and export LaTeX table
         shell: bash
         env:
-          INPUT_SUBSET: ${{ inputs.subset }}
-          INPUT_MODEL: ${{ inputs.model }}
-          INPUT_LIMIT: ${{ inputs.limit }}
-          INPUT_OUTPUT_SUBDIR: ${{ inputs.output_subdir }}
-          INPUT_RESUME: ${{ inputs.resume }}
+          INPUT_SUBSET: ${{ env.INPUT_SUBSET }}
+          INPUT_MODEL: ${{ env.INPUT_MODEL }}
+          INPUT_LIMIT: ${{ env.INPUT_LIMIT }}
+          INPUT_OUTPUT_SUBDIR: ${{ env.INPUT_OUTPUT_SUBDIR }}
+          INPUT_RESUME: ${{ env.INPUT_RESUME }}
         run: |
           set -euo pipefail
           if ! [[ "$INPUT_OUTPUT_SUBDIR" =~ ^[A-Za-z0-9._-]+$ ]] || [[ "$INPUT_OUTPUT_SUBDIR" == *..* ]] || [[ "$INPUT_OUTPUT_SUBDIR" == */* ]] || [[ "$INPUT_OUTPUT_SUBDIR" == "." ]]; then
@@ -438,7 +500,7 @@ jobs:
         if: always()
         shell: bash
         env:
-          INPUT_OUTPUT_SUBDIR: ${{ inputs.output_subdir }}
+          INPUT_OUTPUT_SUBDIR: ${{ env.INPUT_OUTPUT_SUBDIR }}
         run: |
           set -euo pipefail
           SUMMARY_FILE="backend/docs/evidence/$INPUT_OUTPUT_SUBDIR/summary.md"
@@ -452,8 +514,8 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: dsh-aci-merged-${{ inputs.output_subdir }}
-          path: backend/docs/evidence/${{ inputs.output_subdir }}
+          name: dsh-aci-merged-${{ env.INPUT_OUTPUT_SUBDIR }}
+          path: backend/docs/evidence/${{ env.INPUT_OUTPUT_SUBDIR }}
           if-no-files-found: warn
           retention-days: 30
 
@@ -461,7 +523,7 @@ jobs:
         if: inputs.commit_results == true
         shell: bash
         env:
-          INPUT_OUTPUT_SUBDIR: ${{ inputs.output_subdir }}
+          INPUT_OUTPUT_SUBDIR: ${{ env.INPUT_OUTPUT_SUBDIR }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
