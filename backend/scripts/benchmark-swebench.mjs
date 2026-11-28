@@ -1272,6 +1272,7 @@ export function computeArmAggregateMetrics(arm, telemetryRows = [], predictionRo
   let totalWallClockMs = 0;
   let nonEmptyPatches = 0;
   let completedInstances = 0;
+  let budgetExhaustedInstances = 0;
   let evaluatedInstances = 0;
   let resolvedInstances = 0;
   let admissionOriginalTokens = 0;
@@ -1312,6 +1313,7 @@ export function computeArmAggregateMetrics(arm, telemetryRows = [], predictionRo
     totalWallClockMs += Number(row?.wallClockMs ?? 0) || 0;
 
     if (row?.status === 'completed') completedInstances += 1;
+    if (row?.status === 'budget_exhausted') budgetExhaustedInstances += 1;
     if (typeof row?.resolved === 'boolean') {
       evaluatedInstances += 1;
       if (row.resolved) resolvedInstances += 1;
@@ -1370,6 +1372,7 @@ export function computeArmAggregateMetrics(arm, telemetryRows = [], predictionRo
     arm,
     totalInstances: count,
     completedInstances,
+    budgetExhaustedInstances,
     evaluatedInstances,
     resolvedInstances,
     resolvedRate,
@@ -1430,7 +1433,7 @@ export function renderSummaryMarkdown({
     '',
     '## Per-Arm Metrics',
     '',
-    '| Arm | Instances | Resolved Rate (%) | Tokens / Resolved | Paired Resolved Token Reduction | Total Input Tokens | Total Output Tokens | Real Provider Cache Hit Rate | Steps (Mean) | Wall-Clock Time (ms) | Non-Empty Patch Rate | ACI Admission Token Reduction Rate | DTOC Epoch Transitions | Supervisor Cost |',
+    '| Arm | Completed / Total (Budget stops) | Resolved Rate (%) | Tokens / Resolved | Paired Resolved Token Reduction | Total Input Tokens | Total Output Tokens | Real Provider Cache Hit Rate | Steps (Mean) | Wall-Clock Time (ms) | Non-Empty Patch Rate | ACI Admission Token Reduction Rate | DTOC Epoch Transitions | Supervisor Cost |',
     '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
   ];
 
@@ -1458,7 +1461,7 @@ export function renderSummaryMarkdown({
         : `N/A (0/0, n=${cacheReportedCount})`;
     const supervisorCell = `${m.supervisorCalls ?? 0} calls / ${m.supervisorTokens ?? 0} tok / ${m.supervisorDurationMs ?? 0} ms`;
     lines.push(
-      `| \`${arm}\` | ${m.completedInstances}/${m.totalInstances} | ${resolvedCell} | ${tokPerResCell} | ${pairedCell} | ${m.totalInputTokens} | ${m.totalOutputTokens} | ${cacheCell} | ${m.totalSteps} (${m.meanSteps}) | ${m.totalWallClockMs} | ${formatPct(m.nonEmptyPatchRate)} (${m.nonEmptyPatches}/${m.totalInstances}) | ${formatPct(m.admissionTokenReductionRate)} (${m.admissionSavedTokens}/${m.admissionOriginalTokens}) | ${m.epochTransitions} | ${supervisorCell} |`,
+      `| \`${arm}\` | ${m.completedInstances}/${m.totalInstances} (${m.budgetExhaustedInstances ?? 0}) | ${resolvedCell} | ${tokPerResCell} | ${pairedCell} | ${m.totalInputTokens} | ${m.totalOutputTokens} | ${cacheCell} | ${m.totalSteps} (${m.meanSteps}) | ${m.totalWallClockMs} | ${formatPct(m.nonEmptyPatchRate)} (${m.nonEmptyPatches}/${m.totalInstances}) | ${arm.startsWith('dsh_') ? 'N/A | N/A | N/A' : `${formatPct(m.admissionTokenReductionRate)} (${m.admissionSavedTokens}/${m.admissionOriginalTokens}) | ${m.epochTransitions} | ${supervisorCell}`} |`,
     );
   }
 
@@ -1479,7 +1482,7 @@ export function renderSummaryMarkdown({
           ? 'N/A'
           : formatPct(row.cacheHitRate);
       lines.push(
-        `| \`${arm}\` | \`${row.instance_id}\` | ${row.status} | ${resolvedLabel} | ${row.steps} | ${row.inputTokens} | ${row.outputTokens} | ${rowCacheCell} | ${row.wallClockMs} | ${row.nonEmptyPatch ? 'yes' : 'no'} | ${formatPct(row.admissionTokenReductionRate)} | ${row.epochTransitions} |`,
+        `| \`${arm}\` | \`${row.instance_id}\` | ${row.status} | ${resolvedLabel} | ${row.steps} | ${row.inputTokens} | ${row.outputTokens} | ${rowCacheCell} | ${row.wallClockMs} | ${row.nonEmptyPatch ? 'yes' : 'no'} | ${row.admissionTokenReductionRate == null ? 'N/A' : formatPct(row.admissionTokenReductionRate)} | ${row.epochTransitions ?? 'N/A'} |`,
       );
     }
   }
@@ -2192,11 +2195,11 @@ export async function runSweBenchInstanceArm({
         cacheHitRate,
         nonEmptyPatch: String(patch ?? '').trim().length > 0,
         patchBytes: Buffer.byteLength(String(patch ?? ''), 'utf8'),
-        admissionOriginalTokens: 0,
-        admissionInjectedTokens: 0,
-        admissionSavedTokens: 0,
-        admissionTokenReductionRate: 0,
-        epochTransitions: 0,
+        admissionOriginalTokens: arm.startsWith('dsh_') ? null : 0,
+        admissionInjectedTokens: arm.startsWith('dsh_') ? null : 0,
+        admissionSavedTokens: arm.startsWith('dsh_') ? null : 0,
+        admissionTokenReductionRate: arm.startsWith('dsh_') ? null : 0,
+        epochTransitions: arm.startsWith('dsh_') ? null : 0,
         aciProfile: arm,
         dtocPolicy: null,
         admissionDecisions: null,
@@ -2205,7 +2208,7 @@ export async function runSweBenchInstanceArm({
         providerRequests: Number(m.providerRequests ?? 0) || 0,
         cacheReportedRequests: Number(m.cacheReportedRequests ?? 0) || 0,
         ...(arm === 'dsh_original' || arm === 'dsh_aci'
-          ? { providerUsageEvidence: (m.requests ?? []).map((request) => ({
+          ? { aciToolSchemaRequests: m.aciToolSchemaRequests ?? null, providerUsageEvidence: (m.requests ?? []).map((request) => ({
               statusCode: request.statusCode,
               stream: request.stream,
               inputTokens: request.inputTokens,

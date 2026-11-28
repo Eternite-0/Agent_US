@@ -804,6 +804,7 @@ export class SweBenchMeteringProxy {
       cacheWriteTokens: 0,
       cacheEligibleInputTokens: null,
       cacheReportedRequests: 0,
+      aciToolSchemaRequests: 0,
       requests: [],
     };
   }
@@ -827,6 +828,7 @@ export class SweBenchMeteringProxy {
       cacheReportedRequests: m.cacheReportedRequests,
       cacheStatus,
       cacheHitRate,
+      aciToolSchemaRequests: m.aciToolSchemaRequests,
       requests: m.requests.map((r) => ({ ...r })),
     };
   }
@@ -1106,6 +1108,11 @@ export class SweBenchMeteringProxy {
 
     const originalModel = body.model ?? null;
     body.model = this.targetModel;
+    // Count only the paired ACI tool schemas on the wire; never retain tool payloads.
+    const toolNames = new Set(Array.isArray(body.tools) ? body.tools.map(t => t?.function?.name) : []);
+    if (toolNames.has('aci_status') && toolNames.has('aci_expand')) {
+      this.metrics.aciToolSchemaRequests++;
+    }
     const injectedIncludeUsage = Boolean(
       body.stream === true && body.stream_options?.include_usage === undefined,
     );
@@ -3062,7 +3069,11 @@ async function runDshHeadlessArm({
   const steps = events.filter(event => event?.type === 'status' && event.phase === 'step_start').length;
   const toolCallsCount = events.filter(event => event?.type === 'tool_call').length;
   const maxSteps = Math.max(1, Number(opts.maxSteps) || 60);
-  const stepBudgetExceeded = stepBudgetRecord !== null
+  const verifiedBudgetStop = !res.timedOut
+    && stepBudgetRecord?.maxSteps === maxSteps
+    && stepBudgetRecord?.attemptedStep === maxSteps + 1
+    && steps === maxSteps;
+  const stepBudgetExceeded = verifiedBudgetStop
     || String(res.stderr ?? '').includes('[swebench-step-budget] exceeded')
     || steps > maxSteps;
   const missingBundle = /skipping profile bundle/i.test(String(res.stderr ?? ''));
@@ -3084,7 +3095,7 @@ async function runDshHeadlessArm({
   }
 
   return {
-    status: completed ? 'completed' : 'failed',
+    status: completed ? 'completed' : (verifiedBudgetStop && !missingBundle ? 'budget_exhausted' : 'failed'),
     error,
     steps,
     toolCallsCount,

@@ -380,6 +380,7 @@ jobs:
           OUT="/tmp/dsh-aci-out/shard-$SHARD_INDEX/profile-evidence"
           mkdir -p "$OUT"
           node backend/scripts/preflight-dsh-paired.mjs "$OUT/dsh-offline-preflight.json"
+          node backend/scripts/preflight-dsh-paired.mjs "$OUT/dsh-budget-preflight.json" --budget
 
       - name: Verify both DSH workers through their isolated Docker testbeds
         shell: bash
@@ -392,6 +393,16 @@ jobs:
           OUT="/tmp/dsh-aci-out/shard-$SHARD_INDEX/profile-evidence"
           mkdir -p "$OUT"
           node backend/scripts/preflight-dsh-paired.mjs "$OUT/dsh-docker-preflight.json" --docker
+
+      - name: Verify the fixed Smoke-5 testbeds with published reference patches
+        shell: bash
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          OUT="/tmp/dsh-aci-out/shard-$SHARD_INDEX/profile-evidence"
+          mkdir -p "$OUT"
+          node backend/scripts/preflight-dsh-paired-grader.mjs "$OUT/dsh-grader-preflight.json" 5
 
       - name: Seed shard output directory
         if: needs.prepare-matrix.outputs.live == 'true'
@@ -607,7 +618,7 @@ jobs:
           set -euo pipefail
           EXPECTED="$INPUT_LIMIT"
           if [ -z "$EXPECTED" ] && [ "$INPUT_SUBSET" = smoke-5 ]; then EXPECTED=5; fi
-          node backend/scripts/verify-dsh-paired-evidence.mjs "backend/docs/evidence/$INPUT_OUTPUT_SUBDIR" "$EXPECTED" "$INPUT_MODEL"
+          node backend/scripts/verify-dsh-paired-evidence.mjs "backend/docs/evidence/$INPUT_OUTPUT_SUBDIR" "$EXPECTED" "$INPUT_MODEL" "$INPUT_MAX_STEPS"
 
       - name: Commit and push merged results
         if: success() && env.INPUT_COMMIT_RESULTS == 'true'

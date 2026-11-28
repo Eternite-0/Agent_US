@@ -1,2 +1,2 @@
-mode=smoke-1
-Run exactly one paired live instance, only after the native and Docker loopback preflights pass again.
+mode=preflight
+Verify deterministic budget stops, isolated ACI tool exposure, and all five grading images without provider credentials.

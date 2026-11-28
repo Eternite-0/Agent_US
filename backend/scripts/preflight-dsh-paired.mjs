@@ -9,6 +9,8 @@ import { runExternalSweBenchArm } from '../src/evaluation/swebench-external-agen
 
 const [evidencePath, mode] = process.argv.slice(2);
 const withDocker = mode === '--docker';
+const budgetFixture = mode === '--budget';
+const maxSteps = budgetFixture ? 1 : 3;
 if (!evidencePath) throw new Error('Expected evidence file path');
 const model = process.env.INPUT_MODEL || 'deepseek-v4.1-flash';
 const observations = [];
@@ -29,13 +31,14 @@ const fixture = createServer(async (req, res) => {
       return;
     }
     sent++;
+    const aciTools = ['aci_status', 'aci_expand'].every(name => (body.tools ?? []).some(item => item.function?.name === name));
     const hasBash = (body.tools ?? []).some(item => item.function?.name === 'bash');
     const tool = hasBash && !toolSent;
     toolSent ||= tool;
     const tools = (body.messages ?? []).filter(m => m.role === 'tool');
     toolResultObserved ||= tools.some(m => JSON.stringify(m.content).includes(marker));
     provenDockerCwd ||= tools.some(m => JSON.stringify(m.content).includes('/testbed'));
-    exchange.push({ hasBash, toolDispatched: tool, toolResponses: tools.map(m => JSON.stringify(m.content).slice(0, 600)) });
+    exchange.push({ hasBash, aciTools, toolDispatched: tool, toolResponses: tools.map(m => JSON.stringify(m.content).slice(0, 600)) });
     const head = { id: `chatcmpl-offline-${sent}`, created: 1, model };
     const command = withDocker
       ? `test ! -S /var/run/docker.sock && pwd && printf '%s\\n' '${marker}'`
@@ -85,18 +88,21 @@ try {
         arm, workspaceRoot, containerMode: withDocker, sessionSandbox: adapter,
         instance: { instance_id: 'synthetic-offline-only', repo: 'offline/fixture', base_commit: 'HEAD',
           problem_statement: 'Run the read-only shell canary and report the result. Do not modify files.' },
-        opts: { model, maxSteps: 3, turnTimeoutMs: 90_000 },
+        opts: { model, maxSteps, turnTimeoutMs: 90_000 },
         liveConfig: { model, protocol: 'openai', endpoint, apiKey: 'offline-fixture-no-secret' },
       });
       const { runtime, sessionId, status, error, aciEnabled, stepBudgetExceeded, toolCallsCount, testbedBridge, metrics } = result;
       observations.push({ arm, runtime, sessionId, status, error, aciEnabled, stepBudgetExceeded, metrics, fixtureRequests: sent - before, toolCallsCount, toolResultObserved, provenDockerCwd, testbedBridge, exchange });
-      assert.equal(status, 'completed', error ?? `${arm}: incomplete session`);
+      assert.equal(status, budgetFixture ? 'budget_exhausted' : 'completed', error ?? `${arm}: incomplete session`);
+      if (budgetFixture) assert.equal(error, 'DSH Headless exceeded maxSteps=1 at step 2');
       assert.equal(runtime, 'deepseek-harness-headless');
       assert.equal(aciEnabled, arm === 'dsh_aci');
-      assert.ok(sessionId && metrics.steps > 0 && !stepBudgetExceeded, `${arm}: missing run evidence`);
+      assert.ok(sessionId && metrics.steps > 0, `${arm}: missing run evidence`);
+      assert.equal(stepBudgetExceeded, budgetFixture);
+      if (budgetFixture) assert.equal(metrics.steps, 1);
       assert.ok(sent - before >= 2, `${arm}: missing fixture exchanges`);
       assert.equal(metrics.providerRequests, sent - before, `${arm}: request counts differ`);
-      assert.ok(toolCallsCount > 0 && toolResultObserved, `${arm}: native shell tool loop did not return the canary`);
+      assert.ok(toolCallsCount > 0 && (budgetFixture || toolResultObserved), `${arm}: native shell tool loop did not return the canary`);
       if (withDocker) {
         assert.ok(provenDockerCwd, `${arm}: tool response did not prove /testbed cwd`);
         assert.ok(testbedBridge?.succeeded > 0, `${arm}: tool call did not traverse the bridge`);
@@ -106,6 +112,8 @@ try {
       assert.equal(metrics.outputTokens, 5 * metrics.providerRequests);
       assert.equal(metrics.cacheReportedRequests, metrics.providerRequests);
       assert.equal(metrics.cacheHitRate, 0);
+      assert.equal(metrics.aciToolSchemaRequests, exchange.filter(request => request.aciTools).length);
+      assert.equal(metrics.aciToolSchemaRequests > 0, arm === 'dsh_aci', `${arm}: wrong ACI tool exposure`);
     } catch (error) {
       issues.push({ arm, message: error.message });
     } finally {
@@ -117,7 +125,7 @@ try {
   assert.notEqual(observations[0].sessionId, observations[1].sessionId, 'arms reused a session');
   console.log('Both real DSH profiles completed against the local fixture; no provider account was used.');
 } finally {
-  writeFileSync(evidencePath, JSON.stringify({ source: 'synthetic-loopback-not-benchmark', withDocker, observations, issues }, null, 2));
+  writeFileSync(evidencePath, JSON.stringify({ source: 'synthetic-loopback-not-benchmark', withDocker, budgetFixture, observations, issues }, null, 2));
   fixture.closeAllConnections();
   if (fixture.listening) await new Promise(resolve => fixture.close(resolve));
 }

@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const [dir, expectedArg, model] = process.argv.slice(2);
+const [dir, expectedArg, model, maxStepsArg, mode] = process.argv.slice(2);
 const expected = expectedArg ? Number(expectedArg) : null;
+const maxSteps = Number(maxStepsArg ?? 60);
+const legacy = mode === '--archived-before-termination-schema';
+if (!Number.isSafeInteger(maxSteps) || maxSteps < 1 || (mode && !legacy)) throw new Error('Invalid verification parameters');
 const arms = ['dsh_original', 'dsh_aci'];
 const pair = new Map();
 const sessions = new Set();
@@ -22,7 +25,16 @@ for (const arm of arms) {
     check(row.arm === arm && row.runtime === 'deepseek-harness-headless' && row.aciEnabled === (arm === 'dsh_aci') && row.model === model, `${label}: incorrect arm, runtime, or model`);
     check(typeof row.dshSessionId === 'string' && row.dshSessionId.length > 0 && !sessions.has(row.dshSessionId), `${label}: missing or reused session`);
     sessions.add(row.dshSessionId);
-    check(row.status === 'completed' && !row.error && row.steps > 0, `${label}: headless execution incomplete`);
+    const clean = row.status === 'completed' && !row.error && row.stepBudgetExceeded !== true;
+    const budgetStop = (row.status === 'budget_exhausted' || (legacy && row.status === 'failed'))
+      && row.stepBudgetExceeded === true && row.steps === maxSteps
+      && row.error === `DSH Headless exceeded maxSteps=${maxSteps} at step ${maxSteps + 1}`;
+    check(Number.isSafeInteger(row.steps) && row.steps > 0 && row.steps <= maxSteps && (clean || budgetStop),
+      `${label}: headless execution incomplete or invalid budget stop`);
+    if (!legacy) check(Number.isSafeInteger(row.aciToolSchemaRequests) && row.aciToolSchemaRequests >= 0
+      && row.aciToolSchemaRequests <= row.providerRequests
+      && (arm === 'dsh_aci' ? row.aciToolSchemaRequests > 0 : row.aciToolSchemaRequests === 0),
+      `${label}: ACI tools not isolated at the provider boundary`);
     check(Number.isSafeInteger(row.testbedBridge?.accepted) && Number.isSafeInteger(row.testbedBridge?.succeeded)
       && row.testbedBridge.succeeded > 0 && row.testbedBridge.accepted >= row.testbedBridge.succeeded,
       `${label}: no verified successful testbed command`);
