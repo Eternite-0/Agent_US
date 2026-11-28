@@ -99,6 +99,8 @@ export const VALID_SWEBENCH_ARMS = Object.freeze(
     'claude_code',
     'codex_cli',
     'mini_swe_agent',
+    'dsh_original',
+    'dsh_aci',
   ]),
 );
 export const DEFAULT_MAX_STEPS = 60;
@@ -191,7 +193,7 @@ function printSweBenchUsage() {
       '  --shard <index>/<total>        Run 1-based interleaved shard (e.g. 1/5) after --subset/--limit',
       '  --merge-shards <dir1,dir2,...> Merge sharded JSONL outputs into summary.md / .tex without running inference',
       '  --dry-run                      Run deterministic offline Python bug trajectory with 64-tok KV sim',
-      '  --arms <csv>                   Comma-separated arms: raw_full,full_aci,claude_code,codex_cli,mini_swe_agent',
+      '  --arms <csv>                   Comma-separated arms: raw_full,full_aci,claude_code,codex_cli,mini_swe_agent,dsh_original,dsh_aci',
       '  --model <model>                Model alias / name for predictions & inference',
       '  --supervisor-model <model|off> Explicit ACI supervisor model or "off"/"deterministic"',
       '  --deterministic-admission      Disable supervisor LLM calls and use deterministic admission',
@@ -2200,6 +2202,11 @@ export async function runSweBenchInstanceArm({
         admissionDecisions: null,
         supervisorCost: null,
         toolCallsCount: Number(extRes?.toolCallsCount ?? 0) || 0,
+        runtime: extRes?.runtime ?? null,
+        dshVersion: extRes?.dshVersion ?? null,
+        dshSessionId: extRes?.sessionId ?? null,
+        aciEnabled: extRes?.aciEnabled ?? null,
+        stepBudgetExceeded: extRes?.stepBudgetExceeded ?? null,
         error: extRes?.error ? redactSecrets(String(extRes.error)) : null,
         timestamp: new Date().toISOString(),
       };
