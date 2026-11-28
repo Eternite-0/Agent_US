@@ -262,7 +262,6 @@ jobs:
 
           # Only the treatment profile receives the pinned ACI bundle.
           DSH_HOME="$ACI_HOME" dsh plugin --profile headless add "git+https://github.com/Eternite-0/dsh-plugin-aci.git#$ACI_PLUGIN_REF"
-          pnpm --dir "$ACI_HOME/profiles/headless" exec dsh-aci use-preset standard-aci --profile headless --dsh-home "$ACI_HOME"
 
           DSH_HOME="$RAW_HOME" dsh --profile headless --dump-config > "$RUNNER_TEMP/dsh-raw-composed.yml"
           DSH_HOME="$ACI_HOME" dsh --profile headless --dump-config > "$RUNNER_TEMP/dsh-aci-composed.yml"
