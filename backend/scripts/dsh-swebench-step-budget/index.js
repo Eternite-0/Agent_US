@@ -1,0 +1,49 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+
+export const name = 'dsh-swebench-step-budget';
+
+export function createStepBudgetListener({ maxSteps = 60, onExceeded = () => {} } = {}) {
+  const limit = Math.max(1, Math.trunc(Number(maxSteps) || 60));
+  let marked = false;
+
+  return (payload, next) => {
+    const attemptedStep = Number(payload?.step);
+    if (Number.isSafeInteger(attemptedStep) && attemptedStep > limit) {
+      if (!marked) {
+        marked = true;
+        onExceeded({
+          maxSteps: limit,
+          attemptedStep,
+          turn: Number.isSafeInteger(Number(payload?.turn)) ? Number(payload.turn) : null,
+        });
+      }
+      return { kind: 'reject' };
+    }
+    return next();
+  };
+}
+
+export function apply(ctx) {
+  const configured = Number(process.env.SWEBENCH_MAX_STEPS ?? 60);
+  const maxSteps = Number.isSafeInteger(configured) && configured > 0 ? configured : 60;
+  const dshHome = String(process.env.DSH_HOME ?? '').trim();
+  const markerPath = dshHome ? join(dshHome, 'swebench-step-budget-exceeded.json') : null;
+
+  const listener = createStepBudgetListener({
+    maxSteps,
+    onExceeded(record) {
+      if (!markerPath) return;
+      try {
+        writeFileSync(markerPath, JSON.stringify(record) + '\n', {
+          encoding: 'utf8',
+          mode: 0o600,
+        });
+      } catch (error) {
+        process.stderr.write('[swebench-step-budget] could not write budget marker: ' + String(error?.message || error) + '\n');
+      }
+    },
+  });
+
+  ctx.on('agent/pre-step', listener, { prepend: true });
+}
