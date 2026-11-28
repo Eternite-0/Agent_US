@@ -2758,6 +2758,62 @@ async function runMiniSweAgentArm({
  * Executes a single `(instance, externalArm)` trial using `SweBenchMeteringProxy`
  * and host-to-container `/testbed` command shims.
  */
+/**
+ * Build a per-invocation overlay without mutating the installed DSH profile.
+ * The profile layer owns the baseline/ACI bundle; this final overlay only
+ * supplies the metered model route and the SWE-bench shell bridge.
+ */
+export function buildDshSweBenchPatch() {
+  return [
+    '# Per-invocation DSH SWE-bench overlay; do not persist into the installed profile.',
+    '- id: agent-default-model',
+    '  config:',
+    '    provider: swebench',
+    '    model: !!js process.env.SWEBENCH_MODEL',
+    '- insert:',
+    '    - id: llm-pi-ai-swebench',
+    "      name: '@deepseek-ai/dsh-llm-pi-ai/provider'",
+    '      config:',
+    '        provider: swebench',
+    '        displayName: SWEBench Metered',
+    '        apiKeyEnv: SWEBENCH_PROXY_API_KEY',
+    '        api: !!js process.env.SWEBENCH_DSH_API',
+    '        baseURL: !!js process.env.SWEBENCH_DSH_ENDPOINT',
+    '        defaultContextWindow: 1000000',
+    '        defaultMaxTokens: 8192',
+    '        models:',
+    '          - id: !!js process.env.SWEBENCH_MODEL',
+    '            contextWindow: 1000000',
+    '            maxTokens: 8192',
+    '    - id: bash',
+    "      name: '@deepseek-ai/dsh-bash-local'",
+    '      config:',
+    '        cwd: !!js process.cwd()',
+    '        timeoutMs: 300000',
+    '        maxTimeoutMs: 600000',
+    '        maxOutputBytes: 128000',
+    '- id: bash-sandbox',
+    '  disabled: true',
+    '- id: web',
+    '  disabled: true',
+    '- id: web-search-deepseek',
+    '  disabled: true',
+    '- id: web-deepseek-api',
+    '  disabled: true',
+    '- id: web-fetch-http',
+    '  disabled: true',
+    '- id: tool-web',
+    '  disabled: true',
+    '- id: mcp-resources',
+    '  disabled: true',
+    '- id: tool-plugin-manager',
+    '  disabled: true',
+    '- id: plugin-manager',
+    '  disabled: true',
+    '',
+  ].join('\\n');
+}
+
 async function runDshHeadlessArm({
   arm,
   instance,
@@ -2804,13 +2860,33 @@ async function runDshHeadlessArm({
     fatal.isFatalConfigError = true;
     throw fatal;
   }
+  if (!Object.hasOwn(dependencies, '@deepseek-ai/dsh-bash-local')) {
+    const fatal = new Error(`${homeKey} profile is missing @deepseek-ai/dsh-bash-local for the SWE-bench testbed bridge`);
+    fatal.isFatalConfigError = true;
+    throw fatal;
+  }
   const hasAciPlugin = Object.hasOwn(dependencies, 'dsh-plugin-aci');
-  if ((normArm === 'dsh_aci') !== hasAciPlugin) {
+  const profilePatchPath = join(profileDir, 'cordis.patch.yml');
+  const installedProfilePatch = existsSync(profilePatchPath) ? readFileSync(profilePatchPath, 'utf8') : '';
+  const hasAciGovernance = /\\baci-governance\\b/u.test(installedProfilePatch);
+  const disablesNativeCompaction = /- id: compaction-basic\\s+disabled: true/u.test(installedProfilePatch);
+  const disablesNativePruner = /- id: tool-result-pruner\\s+disabled: true/u.test(installedProfilePatch);
+  if ((normArm === 'dsh_aci') !== hasAciPlugin || (normArm === 'dsh_aci') !== hasAciGovernance) {
     const fatal = new Error(
       normArm === 'dsh_aci'
         ? 'dsh_aci profile is missing the pinned dsh-plugin-aci package'
         : 'dsh_original profile unexpectedly contains dsh-plugin-aci; baseline contamination detected',
     );
+    fatal.isFatalConfigError = true;
+    throw fatal;
+  }
+  if (normArm === 'dsh_aci' && (!disablesNativeCompaction || !disablesNativePruner)) {
+    const fatal = new Error('dsh_aci profile must disable native compaction-basic and tool-result-pruner before mounting ACI governance');
+    fatal.isFatalConfigError = true;
+    throw fatal;
+  }
+  if (normArm === 'dsh_original' && (hasAciGovernance || disablesNativeCompaction || disablesNativePruner)) {
+    const fatal = new Error('dsh_original profile is contaminated by the ACI Host-plane overlay');
     fatal.isFatalConfigError = true;
     throw fatal;
   }
@@ -2836,63 +2912,6 @@ async function runDshHeadlessArm({
 
   const api = liveConfig?.protocol === 'anthropic' ? 'anthropic-messages' : 'openai-completions';
   const endpoint = api === 'anthropic-messages' ? proxy.anthropicBaseUrl : proxy.openaiBaseUrl;
-  const profilePatch = [
-    '# Paired DSH SWE-bench profile. Generated per run so the metering proxy port is exact.',
-    '- id: agent-default-model',
-    '  config:',
-    '    provider: swebench',
-    '    model: !!js process.env.SWEBENCH_MODEL',
-    '- id: llm-pi-ai-swebench',
-    "  name: '@deepseek-ai/dsh-llm-pi-ai/provider'",
-    '  config:',
-    '    provider: swebench',
-    '    displayName: SWEBench Metered',
-    '    apiKeyEnv: SWEBENCH_PROXY_API_KEY',
-    '    api: !!js process.env.SWEBENCH_DSH_API',
-    '    baseURL: !!js process.env.SWEBENCH_DSH_ENDPOINT',
-    '    defaultContextWindow: 1000000',
-    '    defaultMaxTokens: 8192',
-    '    timeoutMs: 300000',
-    '    streamIdleTimeoutMs: 300000',
-    '    models:',
-    '      - id: !!js process.env.SWEBENCH_MODEL',
-    '        contextWindow: 1000000',
-    '        maxTokens: 8192',
-    '- id: bash-sandbox',
-    '  disabled: true',
-    '- id: bash-local',
-    "  name: '@deepseek-ai/dsh-bash-local'",
-    '  config:',
-    '    timeoutMs: 300000',
-    '    maxTimeoutMs: 600000',
-    '    maxOutputBytes: 128000',
-    '- id: web',
-    '  disabled: true',
-    '- id: web-search-deepseek',
-    '  disabled: true',
-    '- id: web-deepseek-api',
-    '  disabled: true',
-    '- id: web-fetch-http',
-    '  disabled: true',
-    '- id: tool-web',
-    '  disabled: true',
-    '- id: mcp-resources',
-    '  disabled: true',
-    '- id: tool-plugin-manager',
-    '  disabled: true',
-    '- id: plugin-manager',
-    '  disabled: true',
-    ...(normArm === 'dsh_aci' ? [
-      '- id: aci-governance',
-      '  config:',
-      '    mode: auto',
-    ] : []),
-    '',
-  ].join('\n');
-  writeFileSync(join(profileDir, 'cordis.patch.yml'), profilePatch, {
-    encoding: 'utf8',
-    mode: 0o644,
-  });
 
   // Each task gets a fresh DSH_HOME (sessions + ACI artifact store); only the immutable
   // installed profile tree is shared within this shard.
@@ -2900,6 +2919,8 @@ async function runDshHeadlessArm({
   const runProfilesDir = join(runHome, 'profiles');
   mkdirSync(runProfilesDir, { recursive: true });
   symlinkSync(profileDir, join(runProfilesDir, 'headless'), process.platform === 'win32' ? 'junction' : 'dir');
+  const patchPath = join(runHome, 'swebench-dsh-overlay.yml');
+  writeFileSync(patchPath, buildDshSweBenchPatch(), { encoding: 'utf8', mode: 0o644 });
   if (runUser) {
     const access = spawnSync('chmod', ['-R', 'a+rwX', runHome], { encoding: 'utf8', windowsHide: true });
     if (access.error || access.status !== 0) {
@@ -2928,6 +2949,7 @@ async function runDshHeadlessArm({
   const bin = String(runtimeDeps.dshBin || baseEnv.SWEBENCH_DSH_BIN || 'dsh').trim();
   const dshArgs = [
     '--profile', 'headless',
+    '--patch', patchPath,
     '--json',
     '--permission-mode', 'workspace-write',
     '--approval-policy', 'never',
