@@ -3099,6 +3099,8 @@ export async function runExternalSweBenchArm({
       sessionId: outcome.sessionId ?? null,
       runtime: outcome.runtime ?? null,
       dshVersion: outcome.dshVersion ?? null,
+      agentPreset: outcome.agentPreset ?? null,
+      agentComposition: outcome.agentComposition ?? null,
       aciEnabled: outcome.aciEnabled ?? null,
       stepBudgetExceeded: outcome.stepBudgetExceeded ?? null,
       metrics: {
