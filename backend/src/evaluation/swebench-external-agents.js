@@ -3009,6 +3009,7 @@ async function runDshHeadlessArm({
     sessionId,
     stepBudgetExceeded,
     dshVersion: baseEnv.DSH_VERSION ?? null,
+    agentPreset: baseEnv.SWEBENCH_AGENT_PRESET ?? (normArm === 'dsh_aci' ? 'standard-aci' : 'standard'),
     runtime: 'deepseek-harness-headless',
     aciEnabled: normArm === 'dsh_aci',
   };
