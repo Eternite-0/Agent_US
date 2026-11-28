@@ -260,7 +260,8 @@ jobs:
           DSH_HOME="$RAW_HOME" dsh plugin --profile headless add "$GITHUB_WORKSPACE/backend/scripts/dsh-swebench-step-budget"
           DSH_HOME="$ACI_HOME" dsh plugin --profile headless add "$GITHUB_WORKSPACE/backend/scripts/dsh-swebench-step-budget"
 
-          # Only the treatment profile receives the pinned ACI bundle.
+          # Only the treatment profile receives the pinned ACI bundle. Headless has no preset roster;
+          # ACI's default auto mode supplies the Host-plane compaction path for this non-preset Agent.
           DSH_HOME="$ACI_HOME" dsh plugin --profile headless add "git+https://github.com/Eternite-0/dsh-plugin-aci.git#$ACI_PLUGIN_REF"
 
           DSH_HOME="$RAW_HOME" dsh --profile headless --dump-config > "$RUNNER_TEMP/dsh-raw-composed.yml"
@@ -268,7 +269,6 @@ jobs:
           grep -q 'swebench-step-budget' "$RUNNER_TEMP/dsh-raw-composed.yml"
           grep -q 'swebench-step-budget' "$RUNNER_TEMP/dsh-aci-composed.yml"
           grep -q 'aci-governance' "$RUNNER_TEMP/dsh-aci-composed.yml"
-          grep -q 'preset-standard-aci' "$RUNNER_TEMP/dsh-aci-composed.yml"
           if grep -q '"dsh-plugin-aci"' "$RAW_HOME/profiles/headless/package.json"; then
             echo "::error::Raw DSH baseline must not contain dsh-plugin-aci."
             exit 1
