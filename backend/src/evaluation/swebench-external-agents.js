@@ -191,6 +191,23 @@ function normalizeResponsesUsage(raw) {
   };
 }
 
+// Record only immutable numeric counters. Never persist a response body or headers.
+function collectRawUsageCounters(current, raw) {
+  if (!raw || typeof raw !== 'object') return current;
+  const fields = [
+    'prompt_tokens', 'completion_tokens', 'input_tokens', 'output_tokens',
+    'prompt_cache_hit_tokens', 'prompt_cache_miss_tokens',
+    'cache_read_input_tokens', 'cache_creation_input_tokens',
+    'prompt_tokens_details.cached_tokens', 'input_tokens_details.cached_tokens',
+    'cache_creation.ephemeral_5m_input_tokens', 'cache_creation.ephemeral_1h_input_tokens',
+  ];
+  const values = Object.fromEntries(fields.map(field => [
+    field,
+    field.split('.').reduce((value, part) => value?.[part], raw),
+  ]));
+  return mergeUsageSnapshot(current, values);
+}
+
 function mergeAnthropicRawUsage(target, incoming) {
   if (!incoming || typeof incoming !== 'object') return target;
   for (const field of [
@@ -813,7 +830,7 @@ export class SweBenchMeteringProxy {
     };
   }
 
-  #recordRequestMetric({ path, originalModel, statusCode, stream, usage }) {
+  #recordRequestMetric({ path, originalModel, statusCode, stream, usage, rawUsage = {} }) {
     this.metrics.steps += 1;
     const inTok = safeCount(usage?.inputTokens) ?? 0;
     const outTok = safeCount(usage?.outputTokens) ?? 0;
@@ -839,9 +856,10 @@ export class SweBenchMeteringProxy {
       stream: Boolean(stream),
       inputTokens: inTok,
       outputTokens: outTok,
-      cacheReadTokens: crTok,
-      cacheWriteTokens: cwTok,
+      cacheReadTokens: safeCount(usage?.cacheReadTokens),
+      cacheWriteTokens: safeCount(usage?.cacheWriteTokens),
       cacheEligibleInputTokens: eligibleTok,
+      rawUsage: Object.keys(rawUsage).length ? rawUsage : null,
     });
   }
 
@@ -1048,6 +1066,7 @@ export class SweBenchMeteringProxy {
         statusCode: upstreamRes.status,
         stream: true,
         usage: finalizeAnthropicUsage(rawAnthropic),
+        rawUsage: collectRawUsageCounters({}, rawAnthropic),
       });
       return;
     }
@@ -1055,8 +1074,10 @@ export class SweBenchMeteringProxy {
     const text = await upstreamRes.text();
     res.end(text);
     let usage = null;
+    const rawUsage = {};
     try {
       const parsed = JSON.parse(text);
+      collectRawUsageCounters(rawUsage, parsed?.usage);
       usage = finalizeAnthropicUsage(parsed?.usage);
     } catch {
       usage = null;
@@ -1067,6 +1088,7 @@ export class SweBenchMeteringProxy {
       statusCode: upstreamRes.status,
       stream: false,
       usage,
+      rawUsage,
     });
   }
 
@@ -1148,6 +1170,7 @@ export class SweBenchMeteringProxy {
 
     if (isSse) {
       const merged = {};
+      const rawUsage = {};
       const decoder = new TextDecoder('utf-8');
       let lineBuf = '';
       const reader = upstreamRes.body.getReader();
@@ -1168,6 +1191,7 @@ export class SweBenchMeteringProxy {
               try {
                 const parsed = JSON.parse(payload);
                 if (parsed?.usage) {
+                  collectRawUsageCounters(rawUsage, parsed.usage);
                   mergeUsageSnapshot(merged, normalizeProviderUsage('openai', parsed.usage));
                 }
               } catch {
@@ -1183,6 +1207,7 @@ export class SweBenchMeteringProxy {
             try {
               const parsed = JSON.parse(payload);
               if (parsed?.usage) {
+                collectRawUsageCounters(rawUsage, parsed.usage);
                 mergeUsageSnapshot(merged, normalizeProviderUsage('openai', parsed.usage));
               }
             } catch {
@@ -1199,6 +1224,7 @@ export class SweBenchMeteringProxy {
         statusCode: upstreamRes.status,
         stream: true,
         usage: Object.keys(merged).length > 0 ? merged : null,
+        rawUsage,
       });
       return;
     }
@@ -1206,8 +1232,10 @@ export class SweBenchMeteringProxy {
     const text = await upstreamRes.text();
     res.end(text);
     let usage = null;
+    const rawUsage = {};
     try {
       const parsed = JSON.parse(text);
+      collectRawUsageCounters(rawUsage, parsed?.usage);
       usage = normalizeProviderUsage('openai', parsed?.usage);
     } catch {
       usage = null;
@@ -1218,6 +1246,7 @@ export class SweBenchMeteringProxy {
       statusCode: upstreamRes.status,
       stream: false,
       usage,
+      rawUsage,
     });
   }
 

@@ -8,7 +8,7 @@ export function normalizeProviderUsage(protocol, raw) {
   if (!raw) return null;
   const anthropic = protocol === 'anthropic';
   const read = count(anthropic ? raw.cache_read_input_tokens :
-    raw.prompt_tokens_details?.cached_tokens ?? raw.prompt_cache_hit_tokens ?? raw.cache_read_input_tokens);
+    raw.prompt_tokens_details?.cached_tokens ?? raw.input_tokens_details?.cached_tokens ?? raw.prompt_cache_hit_tokens ?? raw.cache_read_input_tokens);
   const write = count(anthropic ? raw.cache_creation_input_tokens ?? sumKnown(
     count(raw.cache_creation?.ephemeral_5m_input_tokens), count(raw.cache_creation?.ephemeral_1h_input_tokens),
   ) : raw.cache_creation_input_tokens);

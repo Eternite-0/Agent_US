@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       subset:
-        description: SWE-bench subset; start with smoke-5 before paper-50
+        description: SWE-bench subset; use limit=1 for the paired smoke preflight
         required: true
         type: choice
         options:
@@ -101,8 +101,8 @@ env:
   INPUT_PROTOCOL: ${{ inputs.protocol || 'openai' }}
   INPUT_MAX_STEPS: ${{ inputs.max_steps || '60' }}
   INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes || '15' }}
-  INPUT_LIMIT: ${{ inputs.limit || '' }}
-  INPUT_OUTPUT_SUBDIR: ${{ inputs.output_subdir || 'dsh-aci-paired-smoke' }}
+  INPUT_LIMIT: ${{ github.event_name == 'push' && '1' || inputs.limit || '' }}
+  INPUT_OUTPUT_SUBDIR: ${{ github.event_name == 'push' && 'dsh-aci-paired-smoke-1' || inputs.output_subdir || 'dsh-aci-paired-smoke' }}
   INPUT_RESUME: ${{ inputs.resume == true && 'true' || 'false' }}
   INPUT_COMMIT_RESULTS: ${{ inputs.commit_results == true && 'true' || 'false' }}
 
@@ -175,7 +175,7 @@ jobs:
       - name: Checkout Agent_US benchmark harness
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Checkout pinned dsh-plugin-aci source
@@ -432,7 +432,7 @@ jobs:
       - name: Checkout benchmark branch
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.ref_name }}
+          ref: ${{ github.sha }}
           persist-credentials: ${{ env.INPUT_COMMIT_RESULTS == 'true' }}
 
       - name: Setup Node.js 24
@@ -525,8 +525,16 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+      - name: Verify paired runtime evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          EXPECTED="$INPUT_LIMIT"
+          if [ -z "$EXPECTED" ] && [ "$INPUT_SUBSET" = smoke-5 ]; then EXPECTED=5; fi
+          node backend/scripts/verify-dsh-paired-evidence.mjs "backend/docs/evidence/$INPUT_OUTPUT_SUBDIR" "$EXPECTED" "$INPUT_MODEL"
+
       - name: Commit and push merged results
-        if: env.INPUT_COMMIT_RESULTS == 'true'
+        if: success() && env.INPUT_COMMIT_RESULTS == 'true'
         shell: bash
         env:
           INPUT_OUTPUT_SUBDIR: ${{ env.INPUT_OUTPUT_SUBDIR }}

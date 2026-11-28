@@ -2203,6 +2203,19 @@ export async function runSweBenchInstanceArm({
         supervisorCost: null,
         toolCallsCount: Number(extRes?.toolCallsCount ?? 0) || 0,
         providerRequests: Number(m.providerRequests ?? 0) || 0,
+        cacheReportedRequests: Number(m.cacheReportedRequests ?? 0) || 0,
+        ...(arm === 'dsh_original' || arm === 'dsh_aci'
+          ? { providerUsageEvidence: (m.requests ?? []).map((request) => ({
+              statusCode: request.statusCode,
+              stream: request.stream,
+              inputTokens: request.inputTokens,
+              outputTokens: request.outputTokens,
+              cacheReadTokens: request.cacheReadTokens,
+              cacheWriteTokens: request.cacheWriteTokens,
+              cacheEligibleInputTokens: request.cacheEligibleInputTokens,
+              rawUsage: request.rawUsage,
+            })) }
+          : {}),
         runtime: extRes?.runtime ?? null,
         dshVersion: extRes?.dshVersion ?? null,
         dshSessionId: extRes?.sessionId ?? null,

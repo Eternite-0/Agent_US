@@ -1,0 +1,62 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+
+const script = fileURLToPath(new URL('../../scripts/verify-dsh-paired-evidence.mjs', import.meta.url));
+const arms = ['dsh_original', 'dsh_aci'];
+const model = 'test-model';
+const row = (arm) => ({
+  instance_id: 'instance-1', arm, model, status: 'completed', steps: 1,
+  runtime: 'deepseek-harness-headless', dshSessionId: arm, aciEnabled: arm === 'dsh_aci',
+  inputTokens: 100, outputTokens: 10, providerRequests: 1,
+  cacheReadTokens: 0, cacheWriteTokens: 0, cacheReportedRequests: 1,
+  cacheEligibleInputTokens: 100, cacheStatus: 'available', cacheHitRate: 0,
+  providerUsageEvidence: [{
+    statusCode: 200, stream: true, inputTokens: 100, outputTokens: 10,
+    cacheReadTokens: 0, cacheWriteTokens: null, cacheEligibleInputTokens: 100,
+    rawUsage: { prompt_tokens: 100, completion_tokens: 10 },
+  }],
+});
+function run(rows, expected = '1') {
+  const directory = mkdtempSync(join(tmpdir(), 'paired-evidence-test-'));
+  try {
+    for (const [i, arm] of arms.entries()) {
+      writeFileSync(join(directory, `telemetry.${arm}.jsonl`), rows[i].map(item => JSON.stringify(item)).join('\n'));
+    }
+    return spawnSync(process.execPath, [script, directory, expected, model], { encoding: 'utf8' });
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test('accepts independent sessions and distinguishes explicit zero from missing cache usage', () => {
+  const [original, aci] = arms.map(row);
+  aci.providerUsageEvidence[0].cacheReadTokens = null;
+  aci.providerUsageEvidence[0].cacheEligibleInputTokens = null;
+  Object.assign(aci, { cacheReportedRequests: 0, cacheEligibleInputTokens: null, cacheStatus: 'missing', cacheHitRate: null });
+  const result = run([[original], [aci]]);
+  assert.equal(result.status, 0, result.stderr);
+});
+
+test('rejects green workflow evidence without sessions, usage, or a matched pair', () => {
+  const [original, aci] = arms.map(row);
+  Object.assign(aci, { instance_id: 'wrong', dshSessionId: null, providerUsageEvidence: [], status: 'failed' });
+  const result = run([[original], [aci]]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /missing or reused session/);
+  assert.match(result.stderr, /no counted successful provider response/);
+  assert.match(result.stderr, /missing matching Original row/);
+});
+
+test('rejects incorrect cache hit rate or number of samples', () => {
+  const [original, aci] = arms.map(row);
+  aci.cacheHitRate = 0.8;
+  const result = run([[original], [aci]], '5');
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /unexpected record count/);
+  assert.match(result.stderr, /cache denominator\/rate mismatch/);
+});
