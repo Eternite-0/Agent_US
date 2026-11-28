@@ -249,6 +249,7 @@ jobs:
           if ! id dshbench >/dev/null 2>&1; then
             sudo useradd --create-home --shell /bin/bash dshbench
           fi
+          sudo usermod -aG docker dshbench
 
           RAW_HOME="$RUNNER_TEMP/dsh-home-raw"
           ACI_HOME="$RUNNER_TEMP/dsh-home-aci"
