@@ -2,15 +2,6 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const name = 'dsh-swebench-step-budget';
-export const inject = ['agentPresets'];
-
-export function createPresetSelectionListener({ registry, presetId = '' } = {}) {
-  return async ({ agent }) => {
-    const selected = String(presetId || registry?.defaultId || '').trim();
-    if (!selected) return;
-    await registry.select(agent, selected);
-  };
-}
 
 export function createStepBudgetListener({ maxSteps = 60, onExceeded = () => {} } = {}) {
   const requestedLimit = Number(maxSteps);
@@ -35,13 +26,6 @@ export function createStepBudgetListener({ maxSteps = 60, onExceeded = () => {} 
 }
 
 export function apply(ctx) {
-  const registry = ctx.get('agentPresets');
-  const requestedPreset = String(process.env.SWEBENCH_AGENT_PRESET ?? '').trim();
-  ctx.on('agent/created', createPresetSelectionListener({
-    registry,
-    presetId: requestedPreset || registry?.defaultId || '',
-  }));
-
   const configured = Number(process.env.SWEBENCH_MAX_STEPS ?? 60);
   const maxSteps = Number.isSafeInteger(configured) && configured > 0 ? configured : 60;
   const dshHome = String(process.env.DSH_HOME ?? '').trim();
