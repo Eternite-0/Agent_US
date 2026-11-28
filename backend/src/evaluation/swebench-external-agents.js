@@ -1796,7 +1796,7 @@ export function runTestbedShimCli(argv = process.argv.slice(2)) {
       containerMode: true,
       containerWorkdir: '/testbed',
     }))) {
-      process.stderr.write('[swebench-anti-cheat] Blocked unauthorized bash command\\n');
+      process.stderr.write('[swebench-anti-cheat] Blocked unauthorized bash command\n');
       return 126;
     }
   }
@@ -2007,7 +2007,7 @@ export function buildDshSweBenchPrompt(instance, { maxSteps = 60, containerWorkd
     `- Requested model-step budget: ${Math.max(1, Number(maxSteps) || 60)} steps. Stop and report partial progress if you reach the budget.`,
     '- In your final response, list the root cause, changed files, exact test commands, and their exit results. Never claim a test passed unless it exited successfully.',
   );
-  return parts.join('\\n');
+  return parts.join('\n');
 }
 
 function normalizeExternalSubprocessInvocation(bin, args) {
@@ -2858,7 +2858,7 @@ async function runDshHeadlessArm({
     '- id: plugin-manager',
     '  disabled: true',
     '',
-  ].join('\\n');
+  ].join('\n');
   writeFileSync(join(profileDir, 'cordis.patch.yml'), profilePatch, {
     encoding: 'utf8',
     mode: 0o600,
@@ -2903,7 +2903,7 @@ async function runDshHeadlessArm({
   });
 
   const events = [];
-  for (const line of String(res.stdout ?? '').split(/\\r?\\n/)) {
+  for (const line of String(res.stdout ?? '').split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
     try {
