@@ -1913,6 +1913,7 @@ export class SweBenchDockerAdapter {
       signal = null,
       onOutput = null,
       skipAntiCheatGuard = false,
+      enforceContainerTimeout = false,
     } = effectiveOpts ?? {};
 
     const cmd = String(command ?? '').trim();
@@ -1944,7 +1945,9 @@ export class SweBenchDockerAdapter {
     return new Promise((resolveRun, rejectRun) => {
       const child = spawnFn(
         this.dockerBin,
-        ['exec', '-w', containerCwd, cid, 'bash', '-c', cmd],
+        ['exec', '-w', containerCwd, cid,
+          ...(enforceContainerTimeout ? ['timeout', '--kill-after=5s', `${Math.ceil(effectiveTimeoutMs / 1000)}s`] : []),
+          'bash', '-c', cmd],
         {
           cwd: this.workspaceRoot,
           env: buildDockerClientEnv(),

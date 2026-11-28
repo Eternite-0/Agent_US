@@ -2219,6 +2219,7 @@ export async function runSweBenchInstanceArm({
         runtime: extRes?.runtime ?? null,
         dshVersion: extRes?.dshVersion ?? null,
         dshSessionId: extRes?.sessionId ?? null,
+        testbedBridge: extRes?.testbedBridge ?? null,
         agentPreset: extRes?.agentPreset ?? null,
         agentComposition: extRes?.agentComposition ?? null,
         aciEnabled: extRes?.aciEnabled ?? null,

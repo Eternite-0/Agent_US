@@ -1,2 +1,2 @@
 mode=preflight
-Exercise the validated streaming fixture and harmless native shell canary on both worker profiles.
+Verify the scoped Docker testbed bridge for both real DSH profiles with no model credentials.

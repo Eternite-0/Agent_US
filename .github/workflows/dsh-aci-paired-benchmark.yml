@@ -351,6 +351,10 @@ jobs:
             echo "::error::The DSH worker must not have access to the host Docker daemon"
             exit 1
           fi
+          if sudo -n -u "$DSH_RUN_USER" -- /usr/bin/test -w /var/run/docker.sock; then
+            echo "::error::The DSH worker unexpectedly has write access to the Docker socket"
+            exit 1
+          fi
 
           echo "DSH_HOME_RAW=$RAW_HOME" >> "$GITHUB_ENV"
           echo "DSH_HOME_ACI=$ACI_HOME" >> "$GITHUB_ENV"
@@ -367,6 +371,18 @@ jobs:
           OUT="/tmp/dsh-aci-out/shard-$SHARD_INDEX/profile-evidence"
           mkdir -p "$OUT"
           node backend/scripts/preflight-dsh-paired.mjs "$OUT/dsh-offline-preflight.json"
+
+      - name: Verify both DSH workers through their isolated Docker testbeds
+        shell: bash
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SWEBENCH_DSH_RAW_CONFIG: ${{ runner.temp }}/dsh-original-effective.yml
+          SWEBENCH_DSH_ACI_CONFIG: ${{ runner.temp }}/dsh-aci-effective.yml
+        run: |
+          set -euo pipefail
+          OUT="/tmp/dsh-aci-out/shard-$SHARD_INDEX/profile-evidence"
+          mkdir -p "$OUT"
+          node backend/scripts/preflight-dsh-paired.mjs "$OUT/dsh-docker-preflight.json" --docker
 
       - name: Seed shard output directory
         if: needs.prepare-matrix.outputs.live == 'true'

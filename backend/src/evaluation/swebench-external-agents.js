@@ -27,6 +27,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { estimateTokens } from '../context.js';
 import { redactSecrets } from '../envelope.js';
 import { mergeUsageSnapshot, normalizeProviderUsage } from '../observability/prompt-cache.js';
+import { startDshTestbedBridge } from './dsh-testbed-bridge.js';
 import { analyzeCommand } from '../tools/command-analyzer.js';
 import { killProcessTree, sanitizeChildEnv } from '../tools/sandbox.js';
 import {
@@ -3136,16 +3137,19 @@ export async function runExternalSweBenchArm({
 
   const started = performance.now();
   let shimInfo = null;
+  let dshBridge = null;
+  const isDshPaired = normArm === 'dsh_original' || normArm === 'dsh_aci';
   try {
     await proxy.start();
-    shimInfo = createTestbedShimBinDir({
+    if (isDshPaired && containerMode) {
+      dshBridge = await startDshTestbedBridge(sessionSandbox);
+      shimInfo = dshBridge;
+    } else shimInfo = createTestbedShimBinDir({
       workspaceRoot,
       containerId: sessionSandbox?.containerId ?? null,
       dockerBin: sessionSandbox?.dockerBin ?? 'docker',
       realGitBin: runtimeDeps.realGitBin ?? null,
-      shimCommands: normArm === 'dsh_original' || normArm === 'dsh_aci'
-        ? [...DEFAULT_TESTBED_SHIM_COMMANDS, 'bash']
-        : DEFAULT_TESTBED_SHIM_COMMANDS,
+      shimCommands: DEFAULT_TESTBED_SHIM_COMMANDS,
       env: baseEnv,
     });
 
@@ -3188,6 +3192,7 @@ export async function runExternalSweBenchArm({
       agentComposition: outcome.agentComposition ?? null,
       aciEnabled: outcome.aciEnabled ?? null,
       stepBudgetExceeded: outcome.stepBudgetExceeded ?? null,
+      testbedBridge: dshBridge?.snapshot() ?? null,
       metrics: {
         ...proxy.getMetrics(),
         providerRequests: Number(proxy.getMetrics().steps ?? 0) || 0,
@@ -3195,6 +3200,7 @@ export async function runExternalSweBenchArm({
       },
     };
   } finally {
+    await dshBridge?.close();
     shimInfo?.cleanup?.();
     await proxy.stop().catch(() => {});
   }
