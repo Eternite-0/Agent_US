@@ -1,11 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { loadSweBenchDataset } from './benchmark-swebench.mjs';
-import { fetchSweBenchVerifiedDataset, selectSweBenchSubset } from '../src/evaluation/swebench-dataset-eval.js';
+import { loadSweBenchDataset, parseSweBenchCliArgs, runSweBenchBenchmark } from './benchmark-swebench.mjs';
+import { redactSecrets } from '../src/envelope.js';
+import { evaluateSweBenchPredictions, fetchSweBenchVerifiedDataset, selectSweBenchSubset } from '../src/evaluation/swebench-dataset-eval.js';
 
 const expected = ['django__django-12209', 'sphinx-doc__sphinx-8035', 'django__django-12155',
   'sphinx-doc__sphinx-8721', 'django__django-12050'];
@@ -16,7 +15,7 @@ const tmp = mkdtempSync(join(tmpdir(), 'dsh-reference-grade-'));
 const source = join(tmp, 'dataset.jsonl');
 const gradingDataset = join(tmp, 'grading-dataset.jsonl');
 const predictions = join(tmp, 'predictions.reference.jsonl');
-const script = fileURLToPath(new URL('./benchmark-swebench.mjs', import.meta.url));
+const diagnostics = new Map();
 try {
   await fetchSweBenchVerifiedDataset({ outputPath: source, includeGoldPatch: true });
   const selected = selectSweBenchSubset(loadSweBenchDataset(source), { preset: 'smoke-5', seed: 42 }).instances;
@@ -29,15 +28,26 @@ try {
     assert.ok(typeof patch === 'string' && patch.trim(), 'Missing published reference patch');
     return JSON.stringify({ instance_id: r.instance_id, model_name_or_path: 'published-reference-only', model_patch: patch });
   }).join('\n') + '\n', { mode: 0o600 });
-  const proc = spawnSync(process.execPath, [script, '--eval-only', '--dataset', gradingDataset,
-    '--predictions', predictions, '--docker-preset', 'epoch', '--pull', 'missing',
-    '--container-memory', '3g', '--concurrency', '1', '--cleanup-images', '--output-dir', tmp], { stdio: 'inherit' });
-  if (proc.error) throw proc.error;
-  assert.equal(proc.status, 0, 'Reference evaluator exited abnormally');
+  const argv = ['--eval-only', '--dataset', gradingDataset, '--predictions', predictions,
+    '--docker-preset', 'epoch', '--pull', 'missing', '--container-memory', '3g', '--concurrency', '1',
+    '--cleanup-images', '--output-dir', tmp];
+  await runSweBenchBenchmark(parseSweBenchCliArgs(argv), {
+    evaluateSweBenchPredictions: opts => evaluateSweBenchPredictions({
+      ...opts,
+      onFailedTestOutput(id, output) {
+        // This is opt-in and used only with published references, never model output.
+        diagnostics.set(id, redactSecrets(String(output)).slice(-10000));
+      },
+    }),
+  });
   const rows = readFileSync(join(tmp, 'eval.reference.jsonl'), 'utf8').trim().split(/\r?\n/).map(JSON.parse);
   const evidence = rows.map(({ instance_id, resolved, reason, exitCode, failToPassPassed, failToPassTotal,
-    passToPassPassed, passToPassTotal }) => ({ instance_id, resolved, reason, exitCode, failToPassPassed, failToPassTotal,
-    passToPassPassed, passToPassTotal }));
+    passToPassPassed, passToPassTotal, failedTests, error }) => ({
+    instance_id, resolved, reason, exitCode, failToPassPassed, failToPassTotal,
+    passToPassPassed, passToPassTotal,
+    ...(!resolved ? { failedTests, error: error ? redactSecrets(error) : null,
+      testOutputTail: diagnostics.get(instance_id) ?? null } : {}),
+  }));
   writeFileSync(output, JSON.stringify({ source: 'published-gold-patch-no-model-not-benchmark', evidence }, null, 2));
   assert.deepEqual(rows.map(r => r.instance_id).sort(), expected.slice(0, limit).sort());
   assert.ok(rows.every(r => r.resolved === true && r.exitCode === 0 && r.failToPassTotal > 0),

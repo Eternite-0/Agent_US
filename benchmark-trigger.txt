@@ -1,2 +1,2 @@
 mode=preflight
-Verify private budget markers under distinct runner and worker identities, and collect all five no-provider grader results.
+Capture bounded, redacted reference-only diagnostics for the Sphinx regression, without any model requests.

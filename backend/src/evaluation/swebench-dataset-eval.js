@@ -1477,6 +1477,7 @@ export async function evaluateSweBenchPredictions({
   concurrency = 1,
   outputPath = null,
   onInstanceDone = null,
+  onFailedTestOutput = null,
   logger = console,
 } = {}) {
   if (!Array.isArray(instances)) {
@@ -1608,6 +1609,10 @@ export async function evaluateSweBenchPredictions({
         passToPass: passToPassTargets,
         exitCode: combinedExitCode,
       });
+
+      if (!parsed.resolved && typeof onFailedTestOutput === 'function') {
+        onFailedTestOutput(instance.instance_id, combinedOutput);
+      }
 
       result = {
         instance_id: instance.instance_id,
