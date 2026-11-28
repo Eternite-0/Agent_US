@@ -1,7 +1,2 @@
-Rerun the single paired smoke instance after making the step-budget bundle portable. The worker-UID loopback preflight must pass before any model request.
-subset=smoke-5
-limit=1
-shards=1
-seed=42
-max_steps=60
-commit_results=false
+mode=preflight
+Real DSH two-arm runner and metering test against a local fixture; no paid model requests.

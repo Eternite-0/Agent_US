@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { runExternalSweBenchArm } from '../src/evaluation/swebench-external-agents.js';
+
+const [evidencePath] = process.argv.slice(2);
+if (!evidencePath) throw new Error('Expected evidence file path');
+const model = process.env.INPUT_MODEL || 'deepseek-v4.1-flash';
+const observations = [];
+let sent = 0;
+const fixture = createServer(async (req, res) => {
+  try {
+    let text = '';
+    for await (const chunk of req) text += chunk.toString('utf8');
+    const body = JSON.parse(text);
+    if (req.method !== 'POST' || req.url !== '/v1/chat/completions' || body.model !== model) {
+      res.writeHead(400, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { message: 'unexpected fixture route or model' } }));
+      return;
+    }
+    sent++;
+    const head = { id: 'chatcmpl-offline', created: 1, model };
+    const content = 'Offline preflight completed.';
+    const usage = { prompt_tokens: 24, completion_tokens: 5, total_tokens: 29, prompt_tokens_details: { cached_tokens: 0 } };
+    if (body.stream === true) {
+      const event = (choices, extra = {}) => ({ ...head, object: 'chat.completion.chunk', choices, ...extra });
+      const events = [
+        event([{ index: 0, delta: { role: 'assistant', content }, finish_reason: null }]),
+        event([{ index: 0, delta: {}, finish_reason: 'stop' }]),
+        event([], { usage }),
+      ];
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      res.end(events.map(item => `data: ${JSON.stringify(item)}\n\n`).join('') + 'data: [DONE]\n\n');
+    } else {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({
+        ...head, object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content }, finish_reason: 'stop' }], usage,
+      }));
+    }
+  } catch {
+    res.writeHead(400).end();
+  }
+});
+
+try {
+  fixture.listen(0, '127.0.0.1');
+  await once(fixture, 'listening');
+  const endpoint = `http://127.0.0.1:${fixture.address().port}/v1`;
+  for (const arm of ['dsh_original', 'dsh_aci']) {
+    const workspaceRoot = mkdtempSync(join(tmpdir(), 'dsh-paired-offline-'));
+    try {
+      const before = sent;
+      const result = await runExternalSweBenchArm({
+        arm, workspaceRoot,
+        instance: { instance_id: 'synthetic-offline-only', repo: 'offline/fixture', base_commit: 'HEAD',
+          problem_statement: 'Reply with a short text only. Do not call tools or modify anything.' },
+        opts: { model, maxSteps: 3, turnTimeoutMs: 90_000 },
+        liveConfig: { model, protocol: 'openai', endpoint, apiKey: 'offline-fixture-no-secret' },
+      });
+      const { runtime, sessionId, status, error, aciEnabled, stepBudgetExceeded, metrics } = result;
+      observations.push({ arm, runtime, sessionId, status, error, aciEnabled, stepBudgetExceeded, metrics, fixtureRequests: sent - before });
+      assert.equal(status, 'completed', error ?? `${arm}: incomplete session`);
+      assert.equal(runtime, 'deepseek-harness-headless');
+      assert.equal(aciEnabled, arm === 'dsh_aci');
+      assert.ok(sessionId && metrics.steps > 0 && !stepBudgetExceeded, `${arm}: missing run evidence`);
+      assert.ok(sent > before && metrics.providerRequests === sent - before, `${arm}: request counts differ`);
+      assert.ok(metrics.requests.some(r => r.statusCode === 200 && r.rawUsage?.prompt_tokens === 24));
+      assert.equal(metrics.inputTokens, 24 * metrics.providerRequests);
+      assert.equal(metrics.outputTokens, 5 * metrics.providerRequests);
+      assert.equal(metrics.cacheReportedRequests, metrics.providerRequests);
+      assert.equal(metrics.cacheHitRate, 0);
+    } finally {
+      rmSync(workspaceRoot, { recursive: true, force: true });
+    }
+  }
+  assert.notEqual(observations[0].sessionId, observations[1].sessionId, 'arms reused a session');
+  console.log('Both real DSH profiles completed against the local fixture; no provider account was used.');
+} finally {
+  writeFileSync(evidencePath, JSON.stringify({ source: 'synthetic-loopback-not-benchmark', observations }, null, 2));
+  fixture.closeAllConnections();
+  if (fixture.listening) await new Promise(resolve => fixture.close(resolve));
+}

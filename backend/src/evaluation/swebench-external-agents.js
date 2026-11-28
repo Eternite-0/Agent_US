@@ -3072,10 +3072,13 @@ async function runDshHeadlessArm({
   const stepBudgetExceeded = stepBudgetRecord !== null
     || String(res.stderr ?? '').includes('[swebench-step-budget] exceeded')
     || steps > maxSteps;
-  const completed = !res.timedOut && res.exitCode === 0 && final?.reason?.kind === 'completed' && !stepBudgetExceeded;
+  const missingBundle = /skipping profile bundle/i.test(String(res.stderr ?? ''));
+  const completed = !missingBundle && !res.timedOut && res.exitCode === 0 && final?.reason?.kind === 'completed' && !stepBudgetExceeded;
 
   let error = null;
-  if (stepBudgetExceeded) {
+  if (missingBundle) {
+    error = `DSH Headless skipped a profile bundle: ${summarizeCliFailureOutput(res.stderr, res.stdout, 1800)}`;
+  } else if (stepBudgetExceeded) {
     error = `DSH Headless exceeded maxSteps=${maxSteps} at step ${stepBudgetRecord?.attemptedStep ?? steps + 1}`;
   } else if (res.timedOut) {
     error = `DSH Headless timed out after ${timeoutMs}ms`;

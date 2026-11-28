@@ -3,6 +3,10 @@ name: DSH Original vs DSH + ACI (SWE-bench Verified)
 on:
   workflow_dispatch:
     inputs:
+      live:
+        description: Run a paid benchmark after the real DSH loopback preflight
+        type: boolean
+        default: false
       subset:
         description: SWE-bench subset; use limit=1 for the paired smoke preflight
         required: true
@@ -113,13 +117,32 @@ jobs:
     outputs:
       shard_matrix: ${{ steps.prepare.outputs.shard_matrix }}
       dataset_alias: ${{ steps.prepare.outputs.dataset_alias }}
+      live: ${{ steps.mode.outputs.live }}
     steps:
-      - name: Validate benchmark credentials and inputs
+      - name: Checkout trigger intent
+        if: github.event_name == 'push'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Choose offline preflight or live run
+        id: mode
+        shell: bash
+        env:
+          DISPATCH_LIVE: ${{ inputs.live == true && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          LIVE=false
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if grep -Fxq 'mode=smoke-1' benchmark-trigger.txt; then LIVE=true; fi
+          elif [ "$DISPATCH_LIVE" = true ]; then LIVE=true; fi
+          printf 'live=%s\n' "$LIVE" >> "$GITHUB_OUTPUT"
+
+      - name: Validate benchmark inputs
         id: prepare
         shell: bash
         env:
-          SWEBENCH_API_KEY: ${{ secrets.SWEBENCH_API_KEY }}
-          SWEBENCH_ENDPOINT: ${{ secrets.SWEBENCH_ENDPOINT }}
           INPUT_SUBSET: ${{ env.INPUT_SUBSET }}
           INPUT_SHARDS: ${{ env.INPUT_SHARDS }}
           INPUT_MAX_STEPS: ${{ env.INPUT_MAX_STEPS }}
@@ -128,14 +151,6 @@ jobs:
           INPUT_LIMIT: ${{ env.INPUT_LIMIT }}
         run: |
           set -euo pipefail
-          if [ -z "${SWEBENCH_API_KEY:-}" ]; then
-            echo "::error::Repository secret SWEBENCH_API_KEY is required."
-            exit 1
-          fi
-          if [ -z "${SWEBENCH_ENDPOINT:-}" ]; then
-            echo "::error::Repository secret SWEBENCH_ENDPOINT is required."
-            exit 1
-          fi
           case "$INPUT_SHARDS" in 1|3|5|6|10) ;; *) echo "::error::Invalid shard count"; exit 1 ;; esac
           case "$INPUT_MAX_STEPS" in 30|60|80) ;; *) echo "::error::Invalid DSH step budget"; exit 1 ;; esac
           case "$INPUT_TIMEOUT_MINUTES" in 10|15) ;; *) echo "::error::Invalid timeout"; exit 1 ;; esac
@@ -336,53 +351,24 @@ jobs:
             exit 1
           fi
 
-          # Test the exact UID and copied profile layout, against a dead loopback
-          # endpoint. No paid task is started if the copied budget guard is missing.
-          worker_profile_preflight() (
-            set -euo pipefail
-            local source_home="$1" arm="$2" home config diagnostics
-            home="$(mktemp -d /tmp/dsh-headless-preflight.XXXXXX)"
-            trap 'rm -rf -- "$home" 2>/dev/null || true' EXIT
-            mkdir "$home/profiles"
-            PROFILE_SRC="$source_home/profiles/headless" PROFILE_DST="$home/profiles/headless" node --input-type=module <<'EOF'
-          import { cpSync } from 'node:fs';
-          cpSync(process.env.PROFILE_SRC, process.env.PROFILE_DST, {
-            recursive: true, dereference: true, preserveTimestamps: true,
-          });
-          EOF
-            cp "$RUNNER_TEMP/swebench-dsh-overlay.yml" "$home/swebench-dsh-overlay.yml"
-            chmod -R a+rwX "$home"
-            config="$RUNNER_TEMP/dsh-$arm-worker-effective.yml"
-            diagnostics="$RUNNER_TEMP/dsh-$arm-worker-stderr.txt"
-            sudo -n -u "$DSH_RUN_USER" -- /usr/bin/env \
-              HOME="$DSH_RUN_HOME" USERPROFILE="$DSH_RUN_HOME" PATH="$PATH" \
-              DSH_HOME="$home" DSH_PERMISSION_MODE=workspace-write \
-              SWEBENCH_MODEL="$INPUT_MODEL" SWEBENCH_MAX_STEPS="$INPUT_MAX_STEPS" \
-              SWEBENCH_DSH_API=openai-completions SWEBENCH_DSH_ENDPOINT=http://127.0.0.1:9/v1 \
-              SWEBENCH_PROXY_API_KEY=sk-preflight CI=1 NO_COLOR=1 \
-              "$(command -v dsh)" --profile headless --patch "$home/swebench-dsh-overlay.yml" --dump-config \
-              >"$config" 2>"$diagnostics" || { cat "$diagnostics" >&2; exit 1; }
-            grep -q 'dsh-swebench-step-budget' "$config"
-            if grep -q 'skipping profile bundle' "$diagnostics"; then cat "$diagnostics" >&2; exit 1; fi
-            if [ "$arm" = aci ]; then
-              grep -q 'aci-governance' "$config"
-              profile_row_disabled "$config" compaction-basic
-              profile_row_disabled "$config" tool-result-pruner
-            else
-              ! grep -q 'aci-governance' "$config" || exit 1
-              ! profile_row_disabled "$config" compaction-basic || exit 1
-              ! profile_row_disabled "$config" tool-result-pruner || exit 1
-            fi
-            echo "Copied $arm profile verified as $DSH_RUN_USER without model access"
-          )
-          worker_profile_preflight "$RAW_HOME" original
-          worker_profile_preflight "$ACI_HOME" aci
-
           echo "DSH_HOME_RAW=$RAW_HOME" >> "$GITHUB_ENV"
           echo "DSH_HOME_ACI=$ACI_HOME" >> "$GITHUB_ENV"
           echo "DSH_ACI_TARBALL=$ACI_TARBALL" >> "$GITHUB_ENV"
 
+      - name: Verify real DSH worker lifecycle against a loopback fixture
+        shell: bash
+        env:
+          SHARD_INDEX: ${{ matrix.shard }}
+          SWEBENCH_DSH_RAW_CONFIG: ${{ runner.temp }}/dsh-original-effective.yml
+          SWEBENCH_DSH_ACI_CONFIG: ${{ runner.temp }}/dsh-aci-effective.yml
+        run: |
+          set -euo pipefail
+          OUT="/tmp/dsh-aci-out/shard-$SHARD_INDEX/profile-evidence"
+          mkdir -p "$OUT"
+          node backend/scripts/preflight-dsh-paired.mjs "$OUT/dsh-offline-preflight.json"
+
       - name: Seed shard output directory
+        if: needs.prepare-matrix.outputs.live == 'true'
         shell: bash
         env:
           SHARD_INDEX: ${{ matrix.shard }}
@@ -398,6 +384,7 @@ jobs:
           fi
 
       - name: Run Original DSH vs DSH + ACI
+        if: needs.prepare-matrix.outputs.live == 'true'
         shell: bash
         env:
           SWEBENCH_API_KEY: ${{ secrets.SWEBENCH_API_KEY }}
@@ -415,6 +402,10 @@ jobs:
           INPUT_RESUME: ${{ env.INPUT_RESUME }}
         run: |
           set -euo pipefail
+          if [ -z "${SWEBENCH_API_KEY:-}" ] || [ -z "${SWEBENCH_ENDPOINT:-}" ]; then
+            echo "::error::Live benchmark requires the configured secrets."
+            exit 1
+          fi
           DATASET_ALIAS="${{ needs.prepare-matrix.outputs.dataset_alias }}"
           ARGS=(
             backend/scripts/benchmark-swebench.mjs
@@ -457,8 +448,7 @@ jobs:
           cp "$RUNNER_TEMP/aci-plugin.sha256" "$EVIDENCE_DIR/" 2>/dev/null || true
           cp "$RUNNER_TEMP/step-budget-plugin.sha256" "$EVIDENCE_DIR/" 2>/dev/null || true
           for arm in original aci; do
-            cp "$RUNNER_TEMP/dsh-$arm-worker-effective.yml" "$EVIDENCE_DIR/" 2>/dev/null || true
-            cp "$RUNNER_TEMP/dsh-$arm-worker-stderr.txt" "$EVIDENCE_DIR/" 2>/dev/null || true
+            cp "$RUNNER_TEMP/dsh-$arm-effective.yml" "$EVIDENCE_DIR/" 2>/dev/null || true
           done
           printf '%s\n' "$DSH_VERSION" > "$EVIDENCE_DIR/dsh-version.txt"
           printf '%s\n' "$DSH_ACI_COMMIT" > "$EVIDENCE_DIR/aci-plugin-commit.txt"
@@ -483,7 +473,7 @@ jobs:
   merge-and-publish:
     name: Merge paired results and publish evidence
     needs: [prepare-matrix, run-shard]
-    if: always() && needs.prepare-matrix.result == 'success' && needs.run-shard.result == 'success'
+    if: always() && needs.prepare-matrix.result == 'success' && needs.run-shard.result == 'success' && needs.prepare-matrix.outputs.live == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
