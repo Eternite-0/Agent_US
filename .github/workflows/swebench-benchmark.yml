@@ -19,7 +19,7 @@ on:
         required: true
         default: deepseek-v4.1-flash
       arms:
-        description: 'Comma-separated arms, e.g. raw_full,full_aci or claude_code,codex_cli,mini_swe_agent or raw_full,full_aci,claude_code,codex_cli'
+        description: 'Comma-separated arms, e.g. raw_full,full_aci; claude_code,codex_cli,mini_swe_agent; or dsh_original,dsh_aci for native DSH A/B'
         type: string
         required: true
         default: raw_full,full_aci
@@ -224,6 +224,64 @@ jobs:
           if [ "${#NPM_PKGS[@]}" -eq 0 ] && [[ "$NORM_ARMS" != *",mini_swe_agent,"* ]]; then
             echo "No external agent arms requested (${INPUT_ARMS}); skipping external CLI installation."
           fi
+
+      - name: Setup Node.js 24.22.3 for DSH runtime
+        if: contains(inputs.arms, 'dsh_original') || contains(inputs.arms, 'dsh_aci')
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install pinned DSH Headless runtime and paired profiles
+        if: contains(inputs.arms, 'dsh_original') || contains(inputs.arms, 'dsh_aci')
+        shell: bash
+        env:
+          DSH_VERSION: '0.2.3-alpha.3'
+          ACI_PLUGIN_REF: 'b58e3d92071e791d064612396c1f502afb8845a6'
+        run: |
+          set -euo pipefail
+          npm install -g --no-audit --no-fund pnpm@11.28.5
+          npm install -g --no-audit --no-fund "@deepseek-ai/dsh@\${DSH_VERSION}"
+          dsh --version
+          pnpm --version
+
+          if ! id dshbench >/dev/null 2>&1; then
+            sudo useradd --create-home --shell /bin/bash dshbench
+          fi
+
+          RAW_HOME="$RUNNER_TEMP/dsh-home-raw"
+          ACI_HOME="$RUNNER_TEMP/dsh-home-aci"
+          rm -rf "$RAW_HOME" "$ACI_HOME"
+          mkdir -p "$RAW_HOME" "$ACI_HOME"
+
+          # Both profiles use the exact same local step-budget bundle.
+          DSH_HOME="$RAW_HOME" dsh plugin --profile headless add "$GITHUB_WORKSPACE/backend/scripts/dsh-swebench-step-budget"
+          DSH_HOME="$ACI_HOME" dsh plugin --profile headless add "$GITHUB_WORKSPACE/backend/scripts/dsh-swebench-step-budget"
+
+          # Only the treatment profile receives the pinned ACI bundle.
+          DSH_HOME="$ACI_HOME" dsh plugin --profile headless add "git+https://github.com/Eternite-0/dsh-plugin-aci.git#\${ACI_PLUGIN_REF}"
+          pnpm --dir "$ACI_HOME/profiles/headless" exec dsh-aci use-preset standard-aci --profile headless --dsh-home "$ACI_HOME"
+
+          DSH_HOME="$RAW_HOME" dsh --profile headless --dump-config > "$RUNNER_TEMP/dsh-raw-composed.yml"
+          DSH_HOME="$ACI_HOME" dsh --profile headless --dump-config > "$RUNNER_TEMP/dsh-aci-composed.yml"
+          grep -q 'swebench-step-budget' "$RUNNER_TEMP/dsh-raw-composed.yml"
+          grep -q 'swebench-step-budget' "$RUNNER_TEMP/dsh-aci-composed.yml"
+          grep -q 'aci-governance' "$RUNNER_TEMP/dsh-aci-composed.yml"
+          grep -q 'preset-standard-aci' "$RUNNER_TEMP/dsh-aci-composed.yml"
+          if grep -q '"dsh-plugin-aci"' "$RAW_HOME/profiles/headless/package.json"; then
+            echo "::error::Raw DSH baseline must not contain dsh-plugin-aci."
+            exit 1
+          fi
+
+          {
+            echo "DSH_HOME_RAW=$RAW_HOME"
+            echo "DSH_HOME_ACI=$ACI_HOME"
+            echo "DSH_VERSION=$DSH_VERSION"
+            echo "DSH_RUN_USER=dshbench"
+            echo "DSH_RUN_HOME=/home/dshbench"
+            echo "SWEBENCH_DSH_BIN=$(command -v dsh)"
+          } >> "$GITHUB_ENV"
 
       - name: Seed shard output directory
         id: seed-shard
