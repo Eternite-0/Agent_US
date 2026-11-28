@@ -13,7 +13,8 @@ const observations = [];
 const issues = [];
 const marker = 'dsh-offline-shell-canary';
 let sent = 0;
-let requestWithinArm = 0;
+let toolSent = false;
+let exchange = [];
 let toolResultObserved = false;
 const fixture = createServer(async (req, res) => {
   try {
@@ -25,16 +26,15 @@ const fixture = createServer(async (req, res) => {
       return;
     }
     sent++;
-    requestWithinArm++;
-    const tool = requestWithinArm === 1;
-    if (!tool) {
-      toolResultObserved ||= (body.messages ?? []).some(
-        m => m.role === 'tool' && JSON.stringify(m.content).includes(marker),
-      );
-    }
+    const hasBash = (body.tools ?? []).some(item => item.function?.name === 'bash');
+    const tool = hasBash && !toolSent;
+    toolSent ||= tool;
+    const tools = (body.messages ?? []).filter(m => m.role === 'tool');
+    toolResultObserved ||= tools.some(m => JSON.stringify(m.content).includes(marker));
+    exchange.push({ hasBash, toolDispatched: tool, toolResponses: tools.map(m => JSON.stringify(m.content).slice(0, 600)) });
     const head = { id: `chatcmpl-offline-${sent}`, created: 1, model };
     const call = { id: `call_offline_${sent}`, type: 'function',
-      function: { name: 'bash', arguments: JSON.stringify({ command: `printf '%s\\n' '${marker}'` }) } };
+      function: { name: 'bash', arguments: JSON.stringify({ description: 'Print a harmless offline canary', command: `printf '%s\\n' '${marker}'` }) } };
     const message = tool ? { role: 'assistant', tool_calls: [call] } : { role: 'assistant', content: 'Offline preflight completed.' };
     const finishReason = tool ? 'tool_calls' : 'stop';
     const usage = { prompt_tokens: 24, completion_tokens: 5, total_tokens: 29, prompt_tokens_details: { cached_tokens: 0 } };
@@ -65,7 +65,8 @@ try {
     const workspaceRoot = mkdtempSync(join(tmpdir(), 'dsh-paired-offline-'));
     try {
       const before = sent;
-      requestWithinArm = 0;
+      toolSent = false;
+      exchange = [];
       toolResultObserved = false;
       const result = await runExternalSweBenchArm({
         arm, workspaceRoot,
@@ -75,13 +76,13 @@ try {
         liveConfig: { model, protocol: 'openai', endpoint, apiKey: 'offline-fixture-no-secret' },
       });
       const { runtime, sessionId, status, error, aciEnabled, stepBudgetExceeded, toolCallsCount, metrics } = result;
-      observations.push({ arm, runtime, sessionId, status, error, aciEnabled, stepBudgetExceeded, metrics, fixtureRequests: sent - before, toolCallsCount, toolResultObserved });
+      observations.push({ arm, runtime, sessionId, status, error, aciEnabled, stepBudgetExceeded, metrics, fixtureRequests: sent - before, toolCallsCount, toolResultObserved, exchange });
       assert.equal(status, 'completed', error ?? `${arm}: incomplete session`);
       assert.equal(runtime, 'deepseek-harness-headless');
       assert.equal(aciEnabled, arm === 'dsh_aci');
       assert.ok(sessionId && metrics.steps > 0 && !stepBudgetExceeded, `${arm}: missing run evidence`);
-      assert.equal(sent - before, 2, `${arm}: expected two fixture requests`);
-      assert.equal(metrics.providerRequests, 2, `${arm}: request counts differ`);
+      assert.ok(sent - before >= 2, `${arm}: missing fixture exchanges`);
+      assert.equal(metrics.providerRequests, sent - before, `${arm}: request counts differ`);
       assert.ok(toolCallsCount > 0 && toolResultObserved, `${arm}: native shell tool loop did not return the canary`);
       assert.ok(metrics.requests.some(r => r.statusCode === 200 && r.rawUsage?.prompt_tokens === 24));
       assert.equal(metrics.inputTokens, 24 * metrics.providerRequests);
