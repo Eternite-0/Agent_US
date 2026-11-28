@@ -226,8 +226,8 @@ jobs:
           DSH_HOME="$ACI_HOME" dsh plugin --profile headless add "$ACI_TARBALL"
           DSH_HOME="$ACI_HOME" dsh --profile headless --help >/dev/null
 
-          DSH_HOME="$RAW_HOME" dsh --profile headless --dump-config > "$RUNNER_TEMP/dsh-original-config.yml"
-          DSH_HOME="$ACI_HOME" dsh --profile headless --dump-config > "$RUNNER_TEMP/dsh-aci-config.yml"
+          DSH_HOME="$RAW_HOME" dsh --dump-config --profile headless > "$RUNNER_TEMP/dsh-original-config.yml"
+          DSH_HOME="$ACI_HOME" dsh --dump-config --profile headless > "$RUNNER_TEMP/dsh-aci-config.yml"
 
           if grep -q 'dsh-plugin-aci' "$RUNNER_TEMP/dsh-original-config.yml"; then
             echo "::error::Original DSH baseline unexpectedly loaded dsh-plugin-aci"
@@ -288,6 +288,7 @@ jobs:
           INPUT_MAX_STEPS: ${{ inputs.max_steps }}
           INPUT_TIMEOUT_MINUTES: ${{ inputs.timeout_minutes }}
           INPUT_LIMIT: ${{ inputs.limit }}
+          INPUT_RESUME: ${{ inputs.resume }}
         run: |
           set -euo pipefail
           DATASET_ALIAS="${{ needs.prepare-matrix.outputs.dataset_alias }}"
@@ -347,7 +348,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: dsh-aci-shard-${{ matrix.shard }}
-          path: /tmp/dsh-aci-out/shard-${{ matrix.shard }}
+          path: /tmp/dsh-aci-out
           if-no-files-found: warn
           retention-days: 30
 
