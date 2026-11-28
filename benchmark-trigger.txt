@@ -1,5 +1,6 @@
-Trigger paired DSH Original vs DSH+ACI smoke-5 evaluation after effective profile parser fix.
+DSH Original vs DSH + ACI smoke preflight after profile isolation fix.
 subset=smoke-5
+limit=1 (enforced by push workflow)
 shards=1
 model=deepseek-v4.1-flash
 protocol=openai
