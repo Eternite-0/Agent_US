@@ -1,4 +1,4 @@
-Trigger paired DSH Original vs DSH+ACI smoke-5 evaluation after profile-validation regex fix.
+Trigger paired DSH Original vs DSH+ACI smoke-5 evaluation after profile-validation fixes.
 subset=smoke-5
 shards=1
 model=deepseek-v4.1-flash
