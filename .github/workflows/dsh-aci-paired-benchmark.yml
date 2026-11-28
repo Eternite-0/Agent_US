@@ -348,6 +348,8 @@ jobs:
           SWEBENCH_API_KEY: ${{ secrets.SWEBENCH_API_KEY }}
           SWEBENCH_ENDPOINT: ${{ secrets.SWEBENCH_ENDPOINT }}
           SWEBENCH_PROTOCOL: ${{ env.INPUT_PROTOCOL }}
+          SWEBENCH_DSH_RAW_CONFIG: ${{ runner.temp }}/dsh-original-config.yml
+          SWEBENCH_DSH_ACI_CONFIG: ${{ runner.temp }}/dsh-aci-config.yml
           SHARD_INDEX: ${{ matrix.shard }}
           INPUT_SUBSET: ${{ env.INPUT_SUBSET }}
           INPUT_SHARDS: ${{ env.INPUT_SHARDS }}
