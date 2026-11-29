@@ -1,2 +1,2 @@
-mode=preflight-timing-50
-Validate deterministic grading resources using 3 reference-only runs of matplotlib-20859.
+mode=paired-50
+Run the one authorized DSH Original versus DSH + ACI Functional-50 benchmark after verified reference and runtime checks.
