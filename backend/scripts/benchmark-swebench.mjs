@@ -1833,7 +1833,7 @@ function buildEvalDockerSessionFactory(opts, runtimeDeps = {}) {
   const defaultMemory = opts.containerMemory ?? '2g';
   const defaultMemorySwap = computeMemorySwap(defaultMemory);
 
-  return async ({ instance, image, pull, memory = defaultMemory, memorySwap = defaultMemorySwap }) => {
+  return async ({ instance, image, pull, memory = defaultMemory, memorySwap = defaultMemorySwap, cpus }) => {
     const evalWs = mkdtempSync(join(tmpdir(), 'agent-us-swe-eval-'));
     const effectiveMem = memory ?? defaultMemory;
     const effectiveSwap =
@@ -1853,6 +1853,7 @@ function buildEvalDockerSessionFactory(opts, runtimeDeps = {}) {
               workspaceRoot: evalWs,
               pull: pull === 'always' ? 'missing' : (pull ?? opts.pull ?? 'missing'),
               memory: effectiveMem,
+              ...(cpus != null ? { cpus } : {}),
               ...(effectiveSwap ? { memorySwap: effectiveSwap } : {}),
               timeoutMs: 300_000,
               instance,
@@ -1862,6 +1863,7 @@ function buildEvalDockerSessionFactory(opts, runtimeDeps = {}) {
               workspaceRoot: evalWs,
               pull: pull === 'always' ? 'missing' : (pull ?? opts.pull ?? 'missing'),
               memory: effectiveMem,
+              ...(cpus != null ? { cpus } : {}),
               ...(effectiveSwap ? { memorySwap: effectiveSwap } : {}),
               timeoutMs: 300_000,
             });

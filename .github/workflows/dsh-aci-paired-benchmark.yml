@@ -145,11 +145,14 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             case "$(head -n 1 benchmark-trigger.txt)" in
               mode=preflight) ;;
-              mode=preflight-50|mode=paired-50)
+              mode=preflight-50|mode=preflight-timing-50|mode=paired-50)
                 COHORT=functional-50
                 SHARDS=5
                 LIMIT=50
                 OUTPUT_SUBDIR=dsh-aci-paired-functional-50
+                if [ "$(head -n 1 benchmark-trigger.txt)" = mode=preflight-timing-50 ]; then
+                  COHORT=functional-50-timing
+                fi
                 if [ "$(head -n 1 benchmark-trigger.txt)" = mode=paired-50 ]; then
                   [ "$GITHUB_RUN_ATTEMPT" = 1 ] || { echo "::error::Avoid duplicate paid run"; exit 1; }
                   LIVE=true
@@ -190,6 +193,7 @@ jobs:
         shell: bash
         env:
           INPUT_SUBSET: ${{ env.INPUT_SUBSET }}
+          INPUT_COHORT: ${{ steps.mode.outputs.cohort }}
           INPUT_SHARDS: ${{ steps.mode.outputs.shards }}
           INPUT_MAX_STEPS: ${{ env.INPUT_MAX_STEPS }}
           INPUT_TIMEOUT_MINUTES: ${{ env.INPUT_TIMEOUT_MINUTES }}
@@ -216,6 +220,7 @@ jobs:
           esac
           SHARD_MATRIX="$(seq -s, 1 "$INPUT_SHARDS")"
           SHARD_MATRIX="[$SHARD_MATRIX]"
+          if [ "$INPUT_COHORT" = functional-50-timing ]; then SHARD_MATRIX="[5]"; fi
           echo "dataset_alias=$DATASET_ALIAS" >> "$GITHUB_OUTPUT"
           echo "shard_matrix=$SHARD_MATRIX" >> "$GITHUB_OUTPUT"
           echo "Prepared subset=$INPUT_SUBSET dataset=$DATASET_ALIAS shards=$SHARD_MATRIX"
@@ -442,9 +447,11 @@ jobs:
           set -euo pipefail
           OUT="/tmp/dsh-aci-out/shard-$SHARD_INDEX/profile-evidence"
           mkdir -p "$OUT"
-          if [ "$INPUT_COHORT" = functional-50 ]; then
+          if [[ "$INPUT_COHORT" = functional-50 || "$INPUT_COHORT" = functional-50-timing ]]; then
+            GRADE_MODE=--reference
+            if [ "$INPUT_COHORT" = functional-50-timing ]; then GRADE_MODE=--timing-reference; fi
             node backend/scripts/preflight-dsh-paired-50.mjs "$RUNNER_TEMP/dsh-functional-50.jsonl" \
-              --reference "$SHARD_INDEX/$INPUT_SHARDS" "$OUT/dsh-grader-preflight.json"
+              "$GRADE_MODE" "$SHARD_INDEX/$INPUT_SHARDS" "$OUT/dsh-grader-preflight.json"
           else
             node backend/scripts/preflight-dsh-paired-grader.mjs "$OUT/dsh-grader-preflight.json" 5
           fi

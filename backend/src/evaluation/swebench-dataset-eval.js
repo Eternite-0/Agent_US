@@ -1556,6 +1556,10 @@ export async function evaluateSweBenchPredictions({
     let session = null;
     let result = null;
     let usedDocker = false;
+    // Historical Matplotlib legend test expects a real >1s performance warning.
+    // Pin the grading-only CPU quota across reference and both arms.
+    const effectiveCpus = strictTestCoverage && instance.instance_id === 'matplotlib__matplotlib-20859'
+      ? '0.25' : cpus;
     try {
       if (!modelPatch.trim()) {
         result = buildUnresolvedEvalRecord(instance, prediction, {
@@ -1572,7 +1576,7 @@ export async function evaluateSweBenchPredictions({
         pull,
         ...(resolvedMemory != null ? { memory: resolvedMemory } : {}),
         ...(resolvedMemorySwap != null ? { memorySwap: resolvedMemorySwap } : {}),
-        ...(cpus != null ? { cpus } : {}),
+        ...(effectiveCpus != null ? { cpus: effectiveCpus } : {}),
       });
 
       // 1. Apply model prediction patch cleanly inside /testbed
@@ -1682,6 +1686,7 @@ export async function evaluateSweBenchPredictions({
         repo: String(instance.repo ?? ''),
         framework,
         commands,
+        ...(effectiveCpus != null ? { gradingCpuQuota:effectiveCpus } : {}),
         ...(strictTestCoverage && gradingInstance !== instance ? { referenceTestPlan: { failToPassTargets, passToPassTargets } } : {}),
         exitCode: combinedExitCode,
         resolved: parsed.resolved,
