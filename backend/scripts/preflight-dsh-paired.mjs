@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { verifyDshCheckpointFixture } from '../src/evaluation/dsh-checkpoint-fixture-verifier.js';
 import { SweBenchDockerAdapter } from '../src/evaluation/swebench-docker.js';
 import { runExternalSweBenchArm } from '../src/evaluation/swebench-external-agents.js';
 
@@ -92,12 +93,14 @@ try {
       toolResultObserved = false;
       provenDockerCwd = false;
       let effectiveBaseCommit;
+      let trustedBaseline;
       if (checkpointFixture) {
         writeFileSync(join(workspaceRoot, 'tracked.txt'), 'baseline\n');
         git('init', '-q');
         git('add', '--', 'tracked.txt');
         git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-qm', 'initial state');
         effectiveBaseCommit = git('rev-parse', 'HEAD');
+        trustedBaseline = execFileSync('git', ['show', effectiveBaseCommit + ':tracked.txt'], { cwd: workspaceRoot });
       }
       if (withDocker) {
         adapter = new SweBenchDockerAdapter({ workspaceRoot, image: 'ubuntu:24.04', network: 'none', timeoutMs: 20_000 });
@@ -150,10 +153,12 @@ try {
         assert.equal(dshPatchCheckpoints.observations.at(-1)?.state, 'clean');
         assert.equal(readFileSync(join(workspaceRoot, 'tracked.txt'), 'utf8'), 'baseline\n');
         const patch = join(checkpointRoot, dshPatchCheckpoints.batchId, saved.sha256 + '.diff');
-        git('apply', '--check', patch);
-        assert.match(readFileSync(patch, 'utf8'), /^\+candidate$/m);
-        git('apply', patch);
-        assert.equal(readFileSync(join(workspaceRoot, 'tracked.txt'), 'utf8'), 'candidate\n');
+        const verified = await verifyDshCheckpointFixture({ patchFile: patch, observation: saved, trustedBaseline });
+        observation.checkpointVerification = verified;
+        assert.equal(verified.state, 'verified', `${arm}: independent check returned ${verified.state}`);
+        assert.equal(verified.baselinePassed, false);
+        assert.equal(verified.candidatePassed, true);
+        assert.equal(readFileSync(join(workspaceRoot, 'tracked.txt'), 'utf8'), 'baseline\n');
         observation.checkpointRecoveredAfterRevert = true;
       } else {
         assert.equal(dshPatchCheckpoints, undefined);

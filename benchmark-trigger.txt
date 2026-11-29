@@ -1,2 +1,2 @@
 mode=preflight
-Verify the DSH checkpoint survives a deterministic tracked-file revert through Docker. No paid model requests.
+Independent offline checkpoint verification

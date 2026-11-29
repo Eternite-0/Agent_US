@@ -30,7 +30,8 @@ export async function openDshPatchCheckpoints({ workspaceRoot, artifactRoot, bas
   let pending = null;
   let sealed = false;
   const record = (event) => {
-    if (observations.length >= MAX_OBSERVATIONS) omittedObservations++;
+    const cap = event.boundary === 'after_runtime' ? MAX_OBSERVATIONS : MAX_OBSERVATIONS - 1;
+    if (observations.length >= cap) omittedObservations++;
     else observations.push(event);
   };
 
@@ -47,7 +48,7 @@ export async function openDshPatchCheckpoints({ workspaceRoot, artifactRoot, bas
       if (!patch.length) return record({ ...scope, state: 'clean' });
       const sha256 = createHash('sha256').update(patch).digest('hex');
       if (already.has(sha256)) return record({ ...scope, state: 'seen', sha256, bytes: patch.length });
-      if (already.size >= maxPatches) return record({ ...scope, state: 'limit' });
+      if (already.size >= maxPatches) return record({ ...scope, state: 'limit', sha256, bytes: patch.length });
       await writeFile(join(dir, sha256 + '.diff'), patch, { flag: 'wx', mode: 0o600 });
       already.add(sha256);
       return record({ ...scope, state: 'saved', sha256, bytes: patch.length });
@@ -65,7 +66,7 @@ export async function openDshPatchCheckpoints({ workspaceRoot, artifactRoot, bas
         if (boundary !== 'after_runtime') return record({ boundary, request, state: 'overlapping_request' });
         await pending;
       }
-      if (observations.length >= MAX_OBSERVATIONS && boundary !== 'after_runtime') {
+      if (observations.length >= MAX_OBSERVATIONS - 1 && boundary !== 'after_runtime') {
         omittedObservations++;
         return;
       }
