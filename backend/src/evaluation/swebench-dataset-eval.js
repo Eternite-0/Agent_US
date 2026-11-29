@@ -1611,7 +1611,8 @@ export async function evaluateSweBenchPredictions({
         exitCode: combinedExitCode,
       });
 
-      if (!parsed.resolved && typeof onFailedTestOutput === 'function') {
+      if ((!parsed.resolved || combinedExitCode !== 0 || parsed.passToPassPassed !== parsed.passToPassTotal)
+        && typeof onFailedTestOutput === 'function') {
         onFailedTestOutput(instance.instance_id, combinedOutput);
       }
 

@@ -48,7 +48,9 @@ try {
       evaluateSweBenchPredictions: opts => evaluateSweBenchPredictions({ ...opts,
         onFailedTestOutput(id, output) {
           const s = redactSecrets(String(output));
-          diag.set(id, s.length <= 10000 ? s : s.slice(0, 6500) + '\n[truncated]\n' + s.slice(-3500));
+          const relevant = s.split(/\r?\n/).filter(line => /not found:|no match in any|no tests ran|ModuleNotFoundError|ERROR(?:[:\s])|ImportError|^FAILED |^SKIPPED /i.test(line));
+          const sample = s.length <= 6800 ? s : s.slice(0, 4000) + '\n[truncated]\n' + s.slice(-2800);
+          diag.set(id, { relevant: [...new Set(relevant)].slice(0, 40).map(line => line.slice(0, 500)), sample });
         },
       }),
     });
@@ -57,8 +59,9 @@ try {
       instance_id:r.instance_id, resolved:r.resolved, reason:r.reason, exitCode:r.exitCode,
       failToPassPassed:r.failToPassPassed, failToPassTotal:r.failToPassTotal,
       passToPassPassed:r.passToPassPassed, passToPassTotal:r.passToPassTotal, passToPassFailed:r.passToPassFailed,
-      ...(!r.resolved ? { failedTests:r.failedTests, error:r.error ? redactSecrets(String(r.error)) : null,
-        failureTail:diag.get(r.instance_id) ?? null } : {}),
+      ...(!r.resolved || r.exitCode !== 0 || r.passToPassPassed !== r.passToPassTotal
+        ? { failedTests:r.failedTests, error:r.error ? redactSecrets(String(r.error)) : null,
+          failureOutput:diag.get(r.instance_id) ?? null } : {}),
     }));
     writeFileSync(gradeOut, JSON.stringify({ source:'published-reference-only-no-model', cohort:manifest.cohort, shard, evidence },null,2)+'\n');
     assert.deepEqual(grades.map(r=>r.instance_id).sort(),cases.map(r=>r.instance_id).sort());

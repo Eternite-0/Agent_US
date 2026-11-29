@@ -1,2 +1,2 @@
 mode=preflight-50
-Check all frozen Functional-50 reference patches and both DSH runtimes before any model calls.
+Collect strict reference diagnostics for collection errors and incomplete declarations; no model calls.
