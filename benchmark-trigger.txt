@@ -1,2 +1,2 @@
-mode=smoke-5
-Offline evidence: 46196627917 (native lifecycle, exact budget, Docker, all five references). Run the fixed paid five pairs once.
+mode=preflight-50
+Check all frozen Functional-50 reference patches and both DSH runtimes before any model calls.

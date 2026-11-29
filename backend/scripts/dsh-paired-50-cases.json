@@ -1,0 +1,307 @@
+{
+  "cohort": "functional-50",
+  "source": "princeton-nlp/SWE-bench_Verified",
+  "selection": "10 previously unrun functional issues per repo across five repositories; not official mini/paper-50",
+  "cases": [
+    {
+      "instance_id": "django__django-11951",
+      "base_commit": "312049091288dbba2299de8d07ea3e3311ed7238",
+      "prompt_sha256": "1f8952c60ba015adda4d867c116bc8947bd4a51b170350c0e06f56721b47dd89",
+      "test_patch_sha256": "bbcad4a96c52f370a99b02f9e260011c726c7a198b46882253f069b90cc9256b"
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-24637",
+      "base_commit": "a9ba9d5d3fe9d5ac15fbdb06127f97d381148dd0",
+      "prompt_sha256": "8657d27547569366303f841a3d91b57718867db5f2ba58baa2ea6cae557742eb",
+      "test_patch_sha256": "1418845b80dc5b1ba83ac717fca323ec9dcf86e13e04e758424ea0d00c0408f5"
+    },
+    {
+      "instance_id": "pydata__xarray-4629",
+      "base_commit": "a41edc7bf5302f2ea327943c0c48c532b12009bc",
+      "prompt_sha256": "dec12a049a14b2d19d11c9790f696f0760e63a3066ef5afb38ca624bb031c5ce",
+      "test_patch_sha256": "0cbc7c89d00a72d764bf74b9fa5406d3a08713d511b87380a468e396549036f6"
+    },
+    {
+      "instance_id": "scikit-learn__scikit-learn-14053",
+      "base_commit": "6ab8c86c383dd847a1be7103ad115f174fe23ffd",
+      "prompt_sha256": "6f75fb50a9195b7c42fa0bd608a63f52a32be9543d41a38dc2f37de379c4f719",
+      "test_patch_sha256": "c2e36339c3ce91cc91f34f38d5c1ad33e3ed8319d34c33d0527621ca3f475def"
+    },
+    {
+      "instance_id": "sympy__sympy-12481",
+      "base_commit": "c807dfe7569692cad24f02a08477b70c1679a4dd",
+      "prompt_sha256": "eccbc6a320a30939e109b773ed47a410e44f588f6b1fc55530d13a383c1d1032",
+      "test_patch_sha256": "ac2897ba0d07b4380520cda45f06c18668ba307d53e50d12c11041a9f97eacc0"
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-22871",
+      "base_commit": "a7b7260bf06c20d408215d95ce20a1a01c12e5b1",
+      "prompt_sha256": "50bbbe1b3dcf4d293b631f355974f2169961344c6735c4963e6a06742f8aeade",
+      "test_patch_sha256": "45a5811e358871e877ddb06922f88774369dfdd5c7277b2143abb796b74e512c"
+    },
+    {
+      "instance_id": "pydata__xarray-7233",
+      "base_commit": "51d37d1be95547059251076b3fadaa317750aab3",
+      "prompt_sha256": "daf6a6c815d7f5ba261a202063aed40775705611e2e5a936d9621a6a959ccfef",
+      "test_patch_sha256": "96450f3e612129889ac2d7b9526082f78224896415ecf5f32c42675268199ea8"
+    },
+    {
+      "instance_id": "scikit-learn__scikit-learn-25232",
+      "base_commit": "f7eea978097085a6781a0e92fc14ba7712a52d75",
+      "prompt_sha256": "ce03f24ce9c8f7a169c29a659990265c65643fbddb52a872180ea3b8866cdf6a",
+      "test_patch_sha256": "8fac50f33bf36ff2b56d9007510d34198c66ca86a484916c9795d654ecf4e21f"
+    },
+    {
+      "instance_id": "sympy__sympy-23950",
+      "base_commit": "88664e6e0b781d0a8b5347896af74b555e92891e",
+      "prompt_sha256": "d12f7fccfcf27066fad3a1e90476934482c8bebdce99b06e7b2f8792990a3fba",
+      "test_patch_sha256": "b74f70da65ccedd320a10f8c3cac159d638bf860e071332c77770fa0be974134"
+    },
+    {
+      "instance_id": "django__django-13033",
+      "base_commit": "a59de6e89e8dc1f3e71c9a5a5bbceb373ea5247e",
+      "prompt_sha256": "c0cd74004ff385ec6ab77f24ec9ccced708c16f3d3ae3a57e89dc23f15959a56",
+      "test_patch_sha256": "114274e538ddd250b7fa5366ae372d025888602e8b3109c6d3d66966103fbd2d"
+    },
+    {
+      "instance_id": "pydata__xarray-6461",
+      "base_commit": "851dadeb0338403e5021c3fbe80cbc9127ee672d",
+      "prompt_sha256": "6678b438b5075baa4478097753f5d183365e98cd03ac789c96712e7b661861ee",
+      "test_patch_sha256": "3de04a73e4226b0a72f3f1d42def8bc6190068e2267a90ab16bc02203686f806"
+    },
+    {
+      "instance_id": "scikit-learn__scikit-learn-14629",
+      "base_commit": "4aded39b5663d943f6a4809abacfa9cae3d7fb6a",
+      "prompt_sha256": "15e5badbb2b194516be7ed82c19633762a9eecf7328b3ee749a47b5590cb99aa",
+      "test_patch_sha256": "b73cf349fbf082664eac43c91879ba6d7fb63ae64bf24e8cb75d7f8190a132e9"
+    },
+    {
+      "instance_id": "sympy__sympy-16766",
+      "base_commit": "b8fe457a02cc24b3470ff678d0099c350b7fef43",
+      "prompt_sha256": "78558ecbf739d7b9c7b56e83cb0bb68ac866865fc2d27275b077445371ebd2b2",
+      "test_patch_sha256": "e719ebdc9f0e13e6557ef49c7f1e43c6ba1fcdaedfa3b1d7ba7b28d2df3ebb06"
+    },
+    {
+      "instance_id": "django__django-13028",
+      "base_commit": "78ad4b4b0201003792bfdbf1a7781cbc9ee03539",
+      "prompt_sha256": "c5564ad988ffdf49383d35482d5b438911c46565ab6e7371bad31a9c320a956a",
+      "test_patch_sha256": "e3421f9a747f7f9053e3a7fcf9b0b1099e892962284a81df1fa2d6e7a71c21b4"
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-20859",
+      "base_commit": "64619e53e9d0ed417daba287ac0d3a06943a54d5",
+      "prompt_sha256": "95f2bfead519094a9e04408885ba37750cffec4c8e4c6047ad0500f0fc3ff802",
+      "test_patch_sha256": "0f5196acb360dac3aee406dba0d8f61b0739d13248219f5f5ea2256b930c41ef"
+    },
+    {
+      "instance_id": "scikit-learn__scikit-learn-25973",
+      "base_commit": "10dbc142bd17ccf7bd38eec2ac04b52ce0d1009e",
+      "prompt_sha256": "f518012c4bcaec3fdc1856bbee03fcf6bcb1b61db2470ad505f2ce7a45fbb3ef",
+      "test_patch_sha256": "77bc9e147113413d7ab6d36a03cdd5d58f006b4a8505a7e6d32a9815963c7547"
+    },
+    {
+      "instance_id": "sympy__sympy-17139",
+      "base_commit": "1d3327b8e90a186df6972991963a5ae87053259d",
+      "prompt_sha256": "7467f4b44c32dc9400acbad41220be0d2ca017077984cd27afb879e41123d31b",
+      "test_patch_sha256": "02f8cf20f24d88c38b9abfb96ce526b2599c1629461522fc7fd80bfa207a1840"
+    },
+    {
+      "instance_id": "django__django-10999",
+      "base_commit": "36300ef336e3f130a0dadc1143163ff3d23dc843",
+      "prompt_sha256": "54f3458498777f0f84962dc1d9000ece13aa64a37c9fbbf614de8b5715d15e5e",
+      "test_patch_sha256": "59002b7b586fd863320cbeabc06e5a50a7e2d542ef2fc8225db42b41023a45bb"
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-26113",
+      "base_commit": "5ca694b38d861c0e24cd8743753427dda839b90b",
+      "prompt_sha256": "6c7f5580595e36a8e40f8f9bf817b9776a60b2f50dac95cb1a57e4e17728132c",
+      "test_patch_sha256": "363cbd07c00c2f1f09f87d64b28be9fc443331ad0a7c45f158746f68418d8a54"
+    },
+    {
+      "instance_id": "pydata__xarray-6992",
+      "base_commit": "45c0a114e2b7b27b83c9618bc05b36afac82183c",
+      "prompt_sha256": "2fd2e48250c47da7382dc84a89f622b2f0b6906a4585dcd29a0f72669a9713ee",
+      "test_patch_sha256": "41f0aead689f02738cecae41605836cb9e6aceb17e1e6c0e4b7ffa57191763a8"
+    },
+    {
+      "instance_id": "sympy__sympy-15976",
+      "base_commit": "701441853569d370506514083b995d11f9a130bd",
+      "prompt_sha256": "90a2e1ce926df2466d99eb03bcb0b61eda2bf60f5ff3a5a2a71c073ff895bdad",
+      "test_patch_sha256": "a63da41ccb4b4bb9ece78bd8350dc3dd9702ba18c6f1c09a540552296df56ac7"
+    },
+    {
+      "instance_id": "django__django-11964",
+      "base_commit": "fc2b1cc926e34041953738e58fa6ad3053059b22",
+      "prompt_sha256": "aa9c3482e8e1e90ce0e7c5fe411c435252ca2d45509f5fe8e727d21ceb91b06d",
+      "test_patch_sha256": "567a38d6bcec680b14ef2ff97defdaa0853f53523fc54d382e81899debe499bd"
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-13989",
+      "base_commit": "a3e2897bfaf9eaac1d6649da535c4e721c89fa69",
+      "prompt_sha256": "07d8d51d9ccea84e934304d7c7059133abed8c479ab85982d5e1bc2cbee23384",
+      "test_patch_sha256": "3ed13e10840a5cd2d323d926946ea81fad7bb8d6611e877cadab7a282fbc20d0"
+    },
+    {
+      "instance_id": "pydata__xarray-7393",
+      "base_commit": "41fef6f1352be994cd90056d47440fe9aa4c068f",
+      "prompt_sha256": "6c1f65b02fb99f70d83299f2e4e5fcadf1cac847ed69358203cbb16c2099a97b",
+      "test_patch_sha256": "d88494d6960e7ee73ade8eb1cedf3510cc678f8ea73424805fa51bd7c99deee2"
+    },
+    {
+      "instance_id": "scikit-learn__scikit-learn-26323",
+      "base_commit": "586f4318ffcdfbd9a1093f35ad43e81983740b66",
+      "prompt_sha256": "1a8af666ced1263ac17493a1dfa86bc3a2076c2aef4ff6c644b0deb9da0f3eec",
+      "test_patch_sha256": "1643461a13bc4cc3f6337533b3fc01d310ea1608f4348fec9e85c291a76cbd77"
+    },
+    {
+      "instance_id": "django__django-14238",
+      "base_commit": "30e123ed351317b7527f632b3b7dc4e81e850449",
+      "prompt_sha256": "b6422448d779222796e08a47b775d1907eda392823944da2fe75d75d9eabcfa3",
+      "test_patch_sha256": "17ca68aeb4a754625b9f38bc0ec2658cf3982ea6e170d9f0ffe9119cae6a992f"
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-23314",
+      "base_commit": "97fc1154992f64cfb2f86321155a7404efeb2d8a",
+      "prompt_sha256": "508b409a9999a41d32e36041137a3a91416106777df2f6c6cf5e6402240b25af",
+      "test_patch_sha256": "de9df814f9ba345827e8ea5db3d03354fde62c86aa609e2831b8039c2245f481"
+    },
+    {
+      "instance_id": "pydata__xarray-4687",
+      "base_commit": "d3b6aa6d8b997df115a53c001d00222a0f92f63a",
+      "prompt_sha256": "0af4618688cff815266b00e4294cb2d11caa8f38acb037305269a7227aa6cf38",
+      "test_patch_sha256": "bc95a5031acadb44d7f11dbd710d3882a241f6bd62e886f2a52e4bcb8f382e72"
+    },
+    {
+      "instance_id": "scikit-learn__scikit-learn-25102",
+      "base_commit": "f9a1cf072da9d7375d6c2163f68a6038b13b310f",
+      "prompt_sha256": "761adf26d92deeafc22da9930c6ffdca073070240d152bb2efc2ec50ea30b2e1",
+      "test_patch_sha256": "a93bd2180f1eb477f05f20a085d824dae342864efd31db562498fdb07f8a92ec"
+    },
+    {
+      "instance_id": "sympy__sympy-18698",
+      "base_commit": "3dff1b98a78f28c953ae2140b69356b8391e399c",
+      "prompt_sha256": "9ada5bb8b1763d917546382c9d1c3c332330633f979ff6d549b09ede0567ad86",
+      "test_patch_sha256": "19da10e136f2836855f24247c6defe80c838a4a46c325c9d4e50b08cd1808b51"
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-24627",
+      "base_commit": "9d22ab09d52d279b125d8770967569de070913b2",
+      "prompt_sha256": "df7a23ab989356fee313c68118f6f7dc72d52abe536caf900b0e9152660f09d7",
+      "test_patch_sha256": "df8a423b6b2a7977f5b951cfc7e8bfe74afd2c749a09b2e5c288b388264bb23b"
+    },
+    {
+      "instance_id": "pydata__xarray-3305",
+      "base_commit": "69c7e01e5167a3137c285cb50d1978252bb8bcbf",
+      "prompt_sha256": "1d995d4e2ea552309d1b84f9276ab47a1c2d13161e0bca11fff584571003bdf9",
+      "test_patch_sha256": "5405369ddaae064c134b6182243156746ad866da4e900cd5358ad4d4efe6cc52"
+    },
+    {
+      "instance_id": "scikit-learn__scikit-learn-14983",
+      "base_commit": "06632c0d185128a53c57ccc73b25b6408e90bb89",
+      "prompt_sha256": "9ee8a2bc7b60445cdad987d532c9c7f67b7ca305187af519b4896975ef658d67",
+      "test_patch_sha256": "88b767c3d76590f69c38817dc1481fea402bfa7f505240f259478065c3bfcd7f"
+    },
+    {
+      "instance_id": "sympy__sympy-24443",
+      "base_commit": "809c53c077485ca48a206cee78340389cb83b7f1",
+      "prompt_sha256": "f5d849932bf87b51c11bd5d8c77de64b51be3a7548a22dd109b074c0de3760c4",
+      "test_patch_sha256": "85e02a8802c5b7b595023301187b3ef063036c59f5072eb5b478bcded400fd92"
+    },
+    {
+      "instance_id": "django__django-15732",
+      "base_commit": "ce69e34bd646558bb44ea92cecfd98b345a0b3e0",
+      "prompt_sha256": "f56975a3a5a5c61ab0927a24d8bf7d69d3aeed463710a6e040bfa6e9f644ee89",
+      "test_patch_sha256": "21ba31b8e58e405ea43a6678f2e1210ae2a089766b9ed8f425be302ca859b130"
+    },
+    {
+      "instance_id": "pydata__xarray-3151",
+      "base_commit": "118f4d996e7711c9aced916e6049af9f28d5ec66",
+      "prompt_sha256": "2c2ffb7fe91b91fd5922757e5e611d39e425e13d6b7c10a634fce93fe7e3d5f7",
+      "test_patch_sha256": "a6ae21c8fb025592ca0705c5d955873d8ed8a967e407a2ab9b60bdd92a5ef29e"
+    },
+    {
+      "instance_id": "scikit-learn__scikit-learn-13496",
+      "base_commit": "3aefc834dce72e850bff48689bea3c7dff5f3fad",
+      "prompt_sha256": "f3dd1221719d03636a2f3970f94640f9513f090470cd9a05af8de2afd4299a2b",
+      "test_patch_sha256": "d19944bb26313ad80921a7af040da991ff2f090609271c40b11540e601429b39"
+    },
+    {
+      "instance_id": "sympy__sympy-24562",
+      "base_commit": "b1cb676cf92dd1a48365b731979833375b188bf2",
+      "prompt_sha256": "144549f2aea8a125e0e7d72ff6561ea4657281356b2d947ea3f7c4b1ae12461a",
+      "test_patch_sha256": "b968c53ad40f2d35f6d467550549413d10847ad56ca4e854409bbe7b285f316d"
+    },
+    {
+      "instance_id": "django__django-15104",
+      "base_commit": "a7e7043c8746933dafce652507d3b821801cdc7d",
+      "prompt_sha256": "937cbfeb2d1c2a5844116bd1803c53c40aad50df5b204b231d8ed426da2f8d03",
+      "test_patch_sha256": "a2e79b5018f0df0a14713774c7a23d3e205d50181e90e693b10a082b7e1b09cf"
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-26208",
+      "base_commit": "f0f133943d3e4f1e2e665291fe1c8f658a84cc09",
+      "prompt_sha256": "6bed88a8d9c5c3804bc27e1ea6683b656cf48bf920d2231a6c6c01fff3ce9d2c",
+      "test_patch_sha256": "3b100bfc47eed3e387d6e4c00e79bd8295695f81072bdadd3c96042dad625dc5"
+    },
+    {
+      "instance_id": "scikit-learn__scikit-learn-13328",
+      "base_commit": "37b0e66c871e8fb032a9c7086b2a1d5419838154",
+      "prompt_sha256": "d72cdf1860433155a35a1c2439117a353953397d64f5c7b6a01f40c20ae291c5",
+      "test_patch_sha256": "ea0bc13b412ab4f474800827ddd44eddb8ab926782c7a143c330cb84effeec95"
+    },
+    {
+      "instance_id": "sympy__sympy-23413",
+      "base_commit": "10de1a18a0efac0b19b611e40c928250dda688bf",
+      "prompt_sha256": "98590890f74d3a2a8d7771d0349832a658c374278669c4eb3bc727e82f39da3f",
+      "test_patch_sha256": "b9d06681718200bac5fca23916e07681baaf16addd2394dd8f44599b41df6a84"
+    },
+    {
+      "instance_id": "django__django-14373",
+      "base_commit": "b1a4b1f0bdf05adbd3dc4dde14228e68da54c1a3",
+      "prompt_sha256": "358ea03c1919cc951d67812b8485c494c46e619c7652de1766b70c5e7775254e",
+      "test_patch_sha256": "5c0a06908504d54ca551681f5fd32177af59335afd04ad4090821213e0551dbe"
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-20826",
+      "base_commit": "a0d2e399729d36499a1924e5ca5bc067c8396810",
+      "prompt_sha256": "6e9845cdd98779ca70d7f9f5c85eaf16e0e2d89780ac02284df0caa378aaa09e",
+      "test_patch_sha256": "9097766ac2a9a5f77eb1b68beda3cdddef214f46cd1aa1d1e7f4331cd23ade34"
+    },
+    {
+      "instance_id": "pydata__xarray-4094",
+      "base_commit": "a64cf2d5476e7bbda099b34c40b7be1880dbd39a",
+      "prompt_sha256": "16de1faab6a6fbb73ab26edd97351ed1cf7ef87956461496584a785b8fb46746",
+      "test_patch_sha256": "3caf7bfbd1a31fc971a0aff74f090c426939bd36946300c3c5f54c30908ad24b"
+    },
+    {
+      "instance_id": "sympy__sympy-17655",
+      "base_commit": "f5e965947af2410ded92cfad987aaf45262ea434",
+      "prompt_sha256": "4e41bd9b7687874d44422934ec84908b2fc757abedbe6a6cbbee21efbfcb6736",
+      "test_patch_sha256": "34ab3eac35eaf9887f702f4e56ae2515e28b266dec19608edbd013b17218f630"
+    },
+    {
+      "instance_id": "django__django-13128",
+      "base_commit": "2d67222472f80f251607ae1b720527afceba06ad",
+      "prompt_sha256": "167e25b8401f18731f817b2054181b84c0a9ebf38d2fcaa31880dc40a7934c6d",
+      "test_patch_sha256": "6be2619209095900dc622d9acf413b7244dbbcb1805d70946828770acc949302"
+    },
+    {
+      "instance_id": "matplotlib__matplotlib-25960",
+      "base_commit": "1d0d255b79e84dfc9f2123c5eb85a842d342f72b",
+      "prompt_sha256": "f777ed56b38734685ae0a9b61fd5704b0436b710b66b3e8ddc44d32e31ca9431",
+      "test_patch_sha256": "07a508c120b7fd6474ec998eed56fd0c4c11960abbbb7a833206a6160f986452"
+    },
+    {
+      "instance_id": "pydata__xarray-6744",
+      "base_commit": "7cc6cc991e586a6158bb656b8001234ccda25407",
+      "prompt_sha256": "239037e2f88026656223d0940ace3b1d3f6cbd128e67c52bd5e352f30128d2af",
+      "test_patch_sha256": "28677c9d223b9c53a4f08fa88fbfda3c139f777255f9b29b58812acc23cc7dba"
+    },
+    {
+      "instance_id": "scikit-learn__scikit-learn-14141",
+      "base_commit": "3d997697fdd166eff428ea9fd35734b6a8ba113e",
+      "prompt_sha256": "ea71cc485ffc95a215aeef3f4d06898bb91e0933916e2ace0601332d3c4405a6",
+      "test_patch_sha256": "24c7e9c541cbffcca07fc6970fb26e84627095875b9603a586f8b77d1a05c2ff"
+    }
+  ]
+}

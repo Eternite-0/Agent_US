@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseSweBenchCliArgs, runSweBenchBenchmark, sliceInstancesForShard } from './benchmark-swebench.mjs';
+import { redactSecrets } from '../src/envelope.js';
+import { evaluateSweBenchPredictions, fetchSweBenchVerifiedDataset, SWEBENCH_HF_FULL_DATASET_ID } from '../src/evaluation/swebench-dataset-eval.js';
+
+const manifest = JSON.parse(readFileSync(new URL('./dsh-paired-50-cases.json', import.meta.url), 'utf8'));
+const expected = manifest.cases;
+assert.equal(manifest.source, SWEBENCH_HF_FULL_DATASET_ID);
+assert.equal(expected.length, 50);
+assert.equal(new Set(expected.map(x => x.instance_id)).size, 50);
+const [datasetOut, mode, shard, gradeOut] = process.argv.slice(2);
+assert.ok(datasetOut && (mode === '--dataset-only' || (mode === '--reference' && /^[1-5]\/5$/.test(shard) && gradeOut)));
+const gradeMode = mode === '--reference';
+const tmp = mkdtempSync(join(tmpdir(), 'dsh-functional-50-'));
+const rawFile = join(tmp, 'raw.jsonl');
+const jsonl = (rows) => rows.map(row => JSON.stringify(row)).join('\n') + '\n';
+const sha = s => createHash('sha256').update(s).digest('hex');
+try {
+  await fetchSweBenchVerifiedDataset({ outputPath: rawFile, datasetId: manifest.source, includeGoldPatch: gradeMode });
+  const all = new Map(readFileSync(rawFile, 'utf8').trim().split(/\r?\n/).map(JSON.parse).map(row => [row.instance_id, row]));
+  const clean = expected.map(entry => {
+    const r = all.get(entry.instance_id);
+    assert.ok(r && r.base_commit === entry.base_commit && sha(r.problem_statement) === entry.prompt_sha256
+      && sha(r.test_patch) === entry.test_patch_sha256, `Frozen data mismatch: ${entry.instance_id}`);
+    const { patch, ...runtime } = r;
+    return runtime;
+  });
+  writeFileSync(datasetOut, jsonl(clean), { mode: 0o600 });
+  if (gradeMode) {
+    const cases = sliceInstancesForShard(clean, shard);
+    assert.equal(cases.length, 10);
+    const ds = join(tmp, 'grader.jsonl');
+    const pred = join(tmp, 'predictions.reference.jsonl');
+    writeFileSync(ds, jsonl(cases));
+    writeFileSync(pred, jsonl(cases.map(({ instance_id }) => {
+      const model_patch = all.get(instance_id).patch;
+      assert.ok(typeof model_patch === 'string' && model_patch.trim(), `Missing reference: ${instance_id}`);
+      return { instance_id, model_name_or_path: 'published-reference-only', model_patch };
+    })), { mode: 0o600 });
+    const diag = new Map();
+    await runSweBenchBenchmark(parseSweBenchCliArgs(['--eval-only','--dataset',ds,'--predictions',pred,
+      '--docker-preset','epoch','--pull','missing','--container-memory','3g','--concurrency','1',
+      '--cleanup-images','--output-dir',tmp]), {
+      evaluateSweBenchPredictions: opts => evaluateSweBenchPredictions({ ...opts,
+        onFailedTestOutput(id, output) {
+          const s = redactSecrets(String(output));
+          diag.set(id, s.length <= 10000 ? s : s.slice(0, 6500) + '\n[truncated]\n' + s.slice(-3500));
+        },
+      }),
+    });
+    const grades = readFileSync(join(tmp,'eval.reference.jsonl'),'utf8').trim().split(/\r?\n/).map(JSON.parse);
+    const evidence = grades.map(r => ({
+      instance_id:r.instance_id, resolved:r.resolved, reason:r.reason, exitCode:r.exitCode,
+      failToPassPassed:r.failToPassPassed, failToPassTotal:r.failToPassTotal,
+      passToPassPassed:r.passToPassPassed, passToPassTotal:r.passToPassTotal, passToPassFailed:r.passToPassFailed,
+      ...(!r.resolved ? { failedTests:r.failedTests, error:r.error ? redactSecrets(String(r.error)) : null,
+        failureTail:diag.get(r.instance_id) ?? null } : {}),
+    }));
+    writeFileSync(gradeOut, JSON.stringify({ source:'published-reference-only-no-model', cohort:manifest.cohort, shard, evidence },null,2)+'\n');
+    assert.deepEqual(grades.map(r=>r.instance_id).sort(),cases.map(r=>r.instance_id).sort());
+    assert.ok(grades.every(r=>r.resolved===true && r.exitCode===0 && r.failToPassTotal>0
+      && r.failToPassPassed===r.failToPassTotal && r.passToPassPassed===r.passToPassTotal),
+      'At least one frozen-case reference or declared regression did not pass; paid stage blocked.');
+  }
+} finally { rmSync(tmp,{recursive:true,force:true}); }

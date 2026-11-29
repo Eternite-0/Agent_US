@@ -119,6 +119,8 @@ jobs:
       dataset_alias: ${{ steps.prepare.outputs.dataset_alias }}
       live: ${{ steps.mode.outputs.live }}
       limit: ${{ steps.mode.outputs.limit }}
+      cohort: ${{ steps.mode.outputs.cohort }}
+      shards: ${{ steps.mode.outputs.shards }}
       output_subdir: ${{ steps.mode.outputs.output_subdir }}
     steps:
       - name: Checkout trigger intent
@@ -136,11 +138,23 @@ jobs:
         run: |
           set -euo pipefail
           LIVE=false
+          COHORT=smoke
+          SHARDS="$INPUT_SHARDS"
           LIMIT="$INPUT_LIMIT"
           OUTPUT_SUBDIR="$INPUT_OUTPUT_SUBDIR"
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             case "$(head -n 1 benchmark-trigger.txt)" in
               mode=preflight) ;;
+              mode=preflight-50|mode=paired-50)
+                COHORT=functional-50
+                SHARDS=5
+                LIMIT=50
+                OUTPUT_SUBDIR=dsh-aci-paired-functional-50
+                if [ "$(head -n 1 benchmark-trigger.txt)" = mode=paired-50 ]; then
+                  [ "$GITHUB_RUN_ATTEMPT" = 1 ] || { echo "::error::Avoid duplicate paid run"; exit 1; }
+                  LIVE=true
+                fi
+                ;;
               mode=smoke-1) LIVE=true ;;
               mode=smoke-5)
                 LIVE=true
@@ -158,23 +172,25 @@ jobs:
           if [ "$LIVE" = true ] && {
             [ "$GITHUB_REF" != refs/heads/benchmark/dsh-aci-paired-20261129 ] ||
             [ "$INPUT_SUBSET" != smoke-5 ] ||
-            { [ "$LIMIT" != 1 ] && { [ "$GITHUB_EVENT_NAME" != push ] || [ "$LIMIT" != 5 ]; }; } ||
-            [ "$INPUT_SHARDS" != 1 ] || [ "$INPUT_MAX_STEPS" != 60 ] ||
+            { [ "$COHORT" = smoke ] && { [ "$SHARDS" != 1 ] ||
+                { [ "$LIMIT" != 1 ] && { [ "$GITHUB_EVENT_NAME" != push ] || [ "$LIMIT" != 5 ]; }; }; }; } ||
+            { [ "$COHORT" = functional-50 ] && { [ "$SHARDS" != 5 ] || [ "$LIMIT" != 50 ] ||
+                [ "$GITHUB_EVENT_NAME" != push ]; }; } || [ "$INPUT_MAX_STEPS" != 60 ] ||
             [ "$INPUT_TIMEOUT_MINUTES" != 15 ] || [ "$INPUT_RESUME" != false ] ||
             [ "$INPUT_COMMIT_RESULTS" != false ] ||
             [ "$INPUT_MODEL" != deepseek-v4.1-flash ] || [ "$INPUT_PROTOCOL" != openai ];
           }; then
-            echo "::error::Live acceptance requires the fixed Smoke-1 or Smoke-5 configuration."
+            echo "::error::Live acceptance requires a fixed paired benchmark configuration."
             exit 1
           fi
-          printf 'live=%s\nlimit=%s\noutput_subdir=%s\n' "$LIVE" "$LIMIT" "$OUTPUT_SUBDIR" >> "$GITHUB_OUTPUT"
+          printf 'live=%s\nlimit=%s\noutput_subdir=%s\ncohort=%s\nshards=%s\n' "$LIVE" "$LIMIT" "$OUTPUT_SUBDIR" "$COHORT" "$SHARDS" >> "$GITHUB_OUTPUT"
 
       - name: Validate benchmark inputs
         id: prepare
         shell: bash
         env:
           INPUT_SUBSET: ${{ env.INPUT_SUBSET }}
-          INPUT_SHARDS: ${{ env.INPUT_SHARDS }}
+          INPUT_SHARDS: ${{ steps.mode.outputs.shards }}
           INPUT_MAX_STEPS: ${{ env.INPUT_MAX_STEPS }}
           INPUT_TIMEOUT_MINUTES: ${{ env.INPUT_TIMEOUT_MINUTES }}
           INPUT_OUTPUT_SUBDIR: ${{ steps.mode.outputs.output_subdir }}
@@ -210,11 +226,13 @@ jobs:
     env:
       INPUT_LIMIT: ${{ needs.prepare-matrix.outputs.limit }}
       INPUT_OUTPUT_SUBDIR: ${{ needs.prepare-matrix.outputs.output_subdir }}
+      INPUT_COHORT: ${{ needs.prepare-matrix.outputs.cohort }}
+      INPUT_SHARDS: ${{ needs.prepare-matrix.outputs.shards }}
     runs-on: ubuntu-latest
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 3
       matrix:
         shard: ${{ fromJSON(needs.prepare-matrix.outputs.shard_matrix) }}
     permissions:
@@ -415,7 +433,7 @@ jobs:
           mkdir -p "$OUT"
           node backend/scripts/preflight-dsh-paired.mjs "$OUT/dsh-docker-preflight.json" --docker
 
-      - name: Verify the fixed Smoke-5 testbeds with published reference patches
+      - name: Verify assigned testbeds with published reference patches
         if: ${{ !cancelled() }}
         shell: bash
         env:
@@ -424,7 +442,12 @@ jobs:
           set -euo pipefail
           OUT="/tmp/dsh-aci-out/shard-$SHARD_INDEX/profile-evidence"
           mkdir -p "$OUT"
-          node backend/scripts/preflight-dsh-paired-grader.mjs "$OUT/dsh-grader-preflight.json" 5
+          if [ "$INPUT_COHORT" = functional-50 ]; then
+            node backend/scripts/preflight-dsh-paired-50.mjs "$RUNNER_TEMP/dsh-functional-50.jsonl" \
+              --reference "$SHARD_INDEX/$INPUT_SHARDS" "$OUT/dsh-grader-preflight.json"
+          else
+            node backend/scripts/preflight-dsh-paired-grader.mjs "$OUT/dsh-grader-preflight.json" 5
+          fi
 
       - name: Seed shard output directory
         if: needs.prepare-matrix.outputs.live == 'true'
@@ -466,10 +489,14 @@ jobs:
             exit 1
           fi
           DATASET_ALIAS="${{ needs.prepare-matrix.outputs.dataset_alias }}"
+          DATASET_ARGS=(--dataset "$DATASET_ALIAS" --subset "$INPUT_SUBSET")
+          if [ "$INPUT_COHORT" = functional-50 ]; then
+            DATASET_ARGS=(--dataset "$RUNNER_TEMP/dsh-functional-50.jsonl")
+            test -s "$RUNNER_TEMP/dsh-functional-50.jsonl"
+          fi
           ARGS=(
             backend/scripts/benchmark-swebench.mjs
-            --dataset "$DATASET_ALIAS"
-            --subset "$INPUT_SUBSET"
+            "${DATASET_ARGS[@]}"
             --seed 42
             --shard "${SHARD_INDEX}/${INPUT_SHARDS}"
             --arms dsh_original,dsh_aci
@@ -532,10 +559,12 @@ jobs:
   merge-and-publish:
     name: Merge paired results and publish evidence
     needs: [prepare-matrix, run-shard]
-    if: always() && needs.prepare-matrix.result == 'success' && needs.run-shard.result == 'success' && needs.prepare-matrix.outputs.live == 'true'
+    if: always() && needs.prepare-matrix.result == 'success' && (needs.run-shard.result == 'success' || (needs.prepare-matrix.outputs.cohort == 'functional-50' && needs.run-shard.result == 'failure')) && needs.prepare-matrix.outputs.live == 'true'
     env:
       INPUT_LIMIT: ${{ needs.prepare-matrix.outputs.limit }}
       INPUT_OUTPUT_SUBDIR: ${{ needs.prepare-matrix.outputs.output_subdir }}
+      INPUT_COHORT: ${{ needs.prepare-matrix.outputs.cohort }}
+      INPUT_SHARDS: ${{ needs.prepare-matrix.outputs.shards }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -599,13 +628,17 @@ jobs:
           case "$INPUT_SUBSET" in
             diverse-12|diverse-36|diverse-60) DATASET_ALIAS="hf:verified-full" ;;
           esac
+          DATASET_ARGS=(--dataset "$DATASET_ALIAS" --subset "$INPUT_SUBSET")
+          if [ "$INPUT_COHORT" = functional-50 ]; then
+            node backend/scripts/preflight-dsh-paired-50.mjs "$RUNNER_TEMP/dsh-functional-50.jsonl" --dataset-only
+            DATASET_ARGS=(--dataset "$RUNNER_TEMP/dsh-functional-50.jsonl")
+          fi
           ARGS=(
             backend/scripts/benchmark-swebench.mjs
-            --dataset "$DATASET_ALIAS"
+            "${DATASET_ARGS[@]}"
             --merge-shards "$MERGE_SHARDS_ARG"
             --arms dsh_original,dsh_aci
             --model "$INPUT_MODEL"
-            --subset "$INPUT_SUBSET"
             --output-dir "$OUT_DIR"
             --export-latex
           )
@@ -636,6 +669,11 @@ jobs:
           path: backend/docs/evidence/${{ env.INPUT_OUTPUT_SUBDIR }}
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Verify frozen cohort evidence coverage
+        if: env.INPUT_COHORT == 'functional-50'
+        shell: bash
+        run: node backend/scripts/verify-dsh-paired-50-coverage.mjs "backend/docs/evidence/$INPUT_OUTPUT_SUBDIR"
 
       - name: Verify paired runtime evidence
         shell: bash
