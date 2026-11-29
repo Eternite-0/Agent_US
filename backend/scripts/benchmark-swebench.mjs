@@ -2225,6 +2225,7 @@ export async function runSweBenchInstanceArm({
         dshVersion: extRes?.dshVersion ?? null,
         dshSessionId: extRes?.sessionId ?? null,
         testbedBridge: extRes?.testbedBridge ?? null,
+        ...(extRes?.dshProgressTrace ? { dshProgressTrace: extRes.dshProgressTrace } : {}),
         agentPreset: extRes?.agentPreset ?? null,
         agentComposition: extRes?.agentComposition ?? null,
         aciEnabled: extRes?.aciEnabled ?? null,
@@ -3709,7 +3710,7 @@ if (isMain) {
           ? ` resolved=${(m.resolvedRate * 100).toFixed(2)}% (${m.resolvedInstances}/${m.evaluatedInstances})`
           : '';
       console.log(
-        `Arm ${arm}: completed=${m.completedInstances}/${m.totalInstances}${resStr} inTok=${m.totalInputTokens} outTok=${m.totalOutputTokens} cacheHit=${(m.cacheHitRate * 100).toFixed(2)}% steps=${m.totalSteps} ms=${m.totalWallClockMs} patchRate=${(m.nonEmptyPatchRate * 100).toFixed(2)}% admRed=${(m.admissionTokenReductionRate * 100).toFixed(2)}% epochs=${m.epochTransitions}`,
+        `Arm ${arm}: completed=${m.completedInstances}/${m.totalInstances}${resStr} inTok=${m.totalInputTokens} outTok=${m.totalOutputTokens} cacheHit=${(m.cacheHitRate * 100).toFixed(2)}% steps=${m.totalSteps} ms=${m.totalWallClockMs} patchRate=${(m.nonEmptyPatchRate * 100).toFixed(2)}% ${arm.startsWith('dsh_') ? 'admRed=N/A epochs=N/A' : `admRed=${(m.admissionTokenReductionRate * 100).toFixed(2)}% epochs=${m.epochTransitions}`}`,
       );
     }
     if (result.latexPath) {

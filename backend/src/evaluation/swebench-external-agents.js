@@ -28,6 +28,7 @@ import { estimateTokens } from '../context.js';
 import { redactSecrets } from '../envelope.js';
 import { mergeUsageSnapshot, normalizeProviderUsage } from '../observability/prompt-cache.js';
 import { startDshTestbedBridge } from './dsh-testbed-bridge.js';
+import { createDshProgressTrace } from './dsh-progress-trace.js';
 import { analyzeCommand } from '../tools/command-analyzer.js';
 import { killProcessTree, sanitizeChildEnv } from '../tools/sandbox.js';
 import {
@@ -2065,6 +2066,7 @@ function spawnExternalCliWithTimeout({
   maxCaptureBytes = 256 * 1024,
   installHint = '',
   stdinText = null,
+  stdoutObserver = null,
 }) {
   const { execBin, execArgs, useShell } = normalizeExternalSubprocessInvocation(bin, args);
 
@@ -2116,7 +2118,10 @@ function spawnExternalCliWithTimeout({
       }
     };
 
-    child.stdout?.on('data', (d) => append('stdout', d));
+    child.stdout?.on('data', (d) => {
+      stdoutObserver?.write(d);
+      append('stdout', d);
+    });
     child.stderr?.on('data', (d) => append('stderr', d));
 
     child.on('error', (err) => {
@@ -3034,6 +3039,7 @@ async function runDshHeadlessArm({
   const stepBudgetMarker = join(runHome, 'swebench-step-budget-exceeded.json');
   let res;
   let stepBudgetRecord = null;
+  const progress = createDshProgressTrace();
   try {
     res = await spawnExternalCliWithTimeout({
       bin: launchBin,
@@ -3043,6 +3049,7 @@ async function runDshHeadlessArm({
       timeoutMs,
       maxCaptureBytes: 16 * 1024 * 1024,
       stdinText: prompt,
+      stdoutObserver: progress,
       installHint: 'Install the pinned @deepseek-ai/dsh CLI version and prepare DSH_HOME_RAW / DSH_HOME_ACI profiles in the GitHub Actions workflow.',
     });
     try {
@@ -3065,20 +3072,7 @@ async function runDshHeadlessArm({
     safeRmRf(runHome);
   }
 
-  const events = [];
-  for (const line of String(res.stdout ?? '').split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      events.push(JSON.parse(trimmed));
-    } catch {
-      // Keep parsing later lines; the missing final event will make malformed or truncated streams fail closed.
-    }
-  }
-  const sessionId = events.find(event => event?.type === 'session')?.sessionId ?? null;
-  const final = [...events].reverse().find(event => event?.type === 'final') ?? null;
-  const steps = events.filter(event => event?.type === 'status' && event.phase === 'step_start').length;
-  const toolCallsCount = events.filter(event => event?.type === 'tool_call').length;
+  const { sessionId, terminal: final, steps, toolCalls: toolCallsCount, evidence: progressTrace } = progress.finish();
   const maxSteps = Math.max(1, Number(opts.maxSteps) || 60);
   const verifiedBudgetStop = !res.timedOut
     && stepBudgetRecord?.maxSteps === maxSteps
@@ -3088,7 +3082,7 @@ async function runDshHeadlessArm({
     || String(res.stderr ?? '').includes('[swebench-step-budget] exceeded')
     || steps > maxSteps;
   const missingBundle = /skipping profile bundle/i.test(String(res.stderr ?? ''));
-  const completed = !missingBundle && !res.timedOut && res.exitCode === 0 && final?.reason?.kind === 'completed' && !stepBudgetExceeded;
+  const completed = !missingBundle && !res.timedOut && res.exitCode === 0 && final?.kind === 'completed' && !stepBudgetExceeded;
 
   let error = null;
   if (missingBundle) {
@@ -3101,8 +3095,8 @@ async function runDshHeadlessArm({
     error = `DSH Headless exited with code ${res.exitCode}: ${summarizeCliFailureOutput(res.stderr, res.stdout, 1200)}`;
   } else if (!final) {
     error = `DSH Headless emitted no terminal final event: ${summarizeCliFailureOutput(res.stderr, res.stdout, 1200)}`;
-  } else if (final.reason?.kind !== 'completed') {
-    error = `DSH Headless final reason was ${JSON.stringify(final.reason ?? null)}`;
+  } else if (final.kind !== 'completed') {
+    error = `DSH Headless final reason was ${final.kind}`;
   }
 
   return {
@@ -3111,6 +3105,7 @@ async function runDshHeadlessArm({
     steps,
     toolCallsCount,
     sessionId,
+    progressTrace,
     stepBudgetExceeded,
     dshVersion: baseEnv.DSH_VERSION ?? null,
     agentPreset: null,
@@ -3215,6 +3210,7 @@ export async function runExternalSweBenchArm({
       aciEnabled: outcome.aciEnabled ?? null,
       stepBudgetExceeded: outcome.stepBudgetExceeded ?? null,
       testbedBridge: dshBridge?.snapshot() ?? null,
+      ...(outcome.progressTrace ? { dshProgressTrace: outcome.progressTrace } : {}),
       metrics: {
         ...proxy.getMetrics(),
         providerRequests: Number(proxy.getMetrics().steps ?? 0) || 0,

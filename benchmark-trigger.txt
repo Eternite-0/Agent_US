@@ -1,2 +1,2 @@
-mode=paired-50
-Run the one authorized DSH Original versus DSH + ACI Functional-50 benchmark after verified reference and runtime checks.
+mode=preflight
+Verify the DSH lifecycle, budget, and redacted progress trace on a deterministic loopback fixture. No paid model requests.

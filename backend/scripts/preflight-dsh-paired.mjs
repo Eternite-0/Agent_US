@@ -91,13 +91,17 @@ try {
         opts: { model, maxSteps, turnTimeoutMs: 90_000 },
         liveConfig: { model, protocol: 'openai', endpoint, apiKey: 'offline-fixture-no-secret' },
       });
-      const { runtime, sessionId, status, error, aciEnabled, stepBudgetExceeded, toolCallsCount, testbedBridge, metrics } = result;
-      observations.push({ arm, runtime, sessionId, status, error, aciEnabled, stepBudgetExceeded, metrics, fixtureRequests: sent - before, toolCallsCount, toolResultObserved, provenDockerCwd, testbedBridge, exchange });
+      const { runtime, sessionId, status, error, aciEnabled, stepBudgetExceeded, toolCallsCount, testbedBridge, metrics, dshProgressTrace } = result;
+      observations.push({ arm, runtime, sessionId, status, error, aciEnabled, stepBudgetExceeded, metrics, fixtureRequests: sent - before, toolCallsCount, toolResultObserved, provenDockerCwd, testbedBridge, exchange, dshProgressTrace });
       assert.equal(status, budgetFixture ? 'budget_exhausted' : 'completed', error ?? `${arm}: incomplete session`);
       if (budgetFixture) assert.equal(error, 'DSH Headless exceeded maxSteps=1 at step 2');
       assert.equal(runtime, 'deepseek-harness-headless');
       assert.equal(aciEnabled, arm === 'dsh_aci');
       assert.ok(sessionId && metrics.steps > 0, `${arm}: missing run evidence`);
+      assert.equal(dshProgressTrace?.schemaVersion, 1);
+      assert.equal(dshProgressTrace?.events.filter(row => row.event === 'step_start').length, metrics.steps);
+      assert.equal(dshProgressTrace?.events.filter(row => row.event === 'tool_call').length, toolCallsCount);
+      if (!budgetFixture) assert.ok(dshProgressTrace?.events.some(row => row.event === 'final' && row.kind === 'completed'));
       assert.equal(stepBudgetExceeded, budgetFixture);
       if (budgetFixture) assert.equal(metrics.steps, 1);
       assert.ok(sent - before >= 2, `${arm}: missing fixture exchanges`);
