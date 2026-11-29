@@ -45,7 +45,7 @@ try {
     await runSweBenchBenchmark(parseSweBenchCliArgs(['--eval-only','--dataset',ds,'--predictions',pred,
       '--docker-preset','epoch','--pull','missing','--container-memory','3g','--concurrency','1',
       '--cleanup-images','--output-dir',tmp]), {
-      evaluateSweBenchPredictions: opts => evaluateSweBenchPredictions({ ...opts,
+      evaluateSweBenchPredictions: opts => evaluateSweBenchPredictions({ ...opts, strictTestCoverage: true,
         onFailedTestOutput(id, output) {
           const s = redactSecrets(String(output));
           const relevant = s.split(/\r?\n/).filter(line => /not found:|no match in any|no tests ran|ModuleNotFoundError|ERROR(?:[:\s])|ImportError|^FAILED |^SKIPPED /i.test(line));
@@ -59,6 +59,7 @@ try {
       instance_id:r.instance_id, resolved:r.resolved, reason:r.reason, exitCode:r.exitCode,
       failToPassPassed:r.failToPassPassed, failToPassTotal:r.failToPassTotal,
       passToPassPassed:r.passToPassPassed, passToPassTotal:r.passToPassTotal, passToPassFailed:r.passToPassFailed,
+      ...(r.referenceTestPlan ? { referenceTestPlan:r.referenceTestPlan } : {}),
       ...(!r.resolved || r.exitCode !== 0 || r.passToPassPassed !== r.passToPassTotal
         ? { failedTests:r.failedTests, error:r.error ? redactSecrets(String(r.error)) : null,
           failureOutput:diag.get(r.instance_id) ?? null } : {}),
@@ -68,5 +69,12 @@ try {
     assert.ok(grades.every(r=>r.resolved===true && r.exitCode===0 && r.failToPassTotal>0
       && r.failToPassPassed===r.failToPassTotal && r.passToPassPassed===r.passToPassTotal),
       'At least one frozen-case reference or declared regression did not pass; paid stage blocked.');
+    // Freeze these exact test IDs before any model call. Keep the full ordered
+    // dataset for deterministic sharding; only the assigned shard gets graded here.
+    const plans = new Map(grades.filter(r => r.referenceTestPlan).map(r => [r.instance_id, r.referenceTestPlan]));
+    writeFileSync(datasetOut, jsonl(clean.map(c => {
+      const plan = plans.get(c.instance_id);
+      return plan ? { ...c, FAIL_TO_PASS:plan.failToPassTargets, PASS_TO_PASS:plan.passToPassTargets } : c;
+    })), { mode: 0o600 });
   }
 } finally { rmSync(tmp,{recursive:true,force:true}); }

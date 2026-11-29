@@ -986,28 +986,26 @@ function chunkCommands(prefix, targets, maxItemsPerCmd) {
   return commands;
 }
 
-// Some published pytest metadata contains only the whitespace-delimited
-// beginning of a parameterized node ID. Recover the exact ID from the same
-// container and test revision, only if there is one unambiguous match.
+// Recover truncated pytest node IDs against the reference collection.
+// A regression prefix may cover multiple nodes: require all of them, rather
+// than guessing which one was intended. A failing-test selector must be unique.
 export function isTruncatedPytestTarget(value) {
   const target = String(value ?? '');
   return target.includes('::') && target.includes('[') && !target.endsWith(']');
 }
 
-export function resolveTruncatedPytestTargets(targets, collection) {
+export function resolveTruncatedPytestTargets(targets, collection, { allowMultiple = false } = {}) {
   const full = [...new Set(String(collection ?? '').replace(ANSI_ESCAPE_RE, '')
     .split(/\r?\n/).map(line => line.trim())
     .filter(line => /^[^ :]+\.py::.+\]$/.test(line)))];
-  const map = new Map();
-  for (const target of targets) {
-    if (!isTruncatedPytestTarget(target)) continue;
+  return dedupePreserveOrder(targets.flatMap(target => {
+    if (!isTruncatedPytestTarget(target)) return [target];
     const matches = full.filter(id => id.startsWith(target) && /\s/.test(id[target.length] ?? ''));
-    if (matches.length !== 1 || map.has(matches[0])) {
-      throw new Error(`Unable to resolve a unique collected pytest ID for ${target} (matches=${matches.length})`);
+    if (matches.length === 0 || (!allowMultiple && matches.length !== 1)) {
+      throw new Error(`Unable to restore collected pytest ID for ${target} (matches=${matches.length}, allowMultiple=${allowMultiple})`);
     }
-    map.set(matches[0], target);
-  }
-  return targets.map(target => [...map].find(([, short]) => short === target)?.[0] ?? target);
+    return matches;
+  }));
 }
 
 /**
@@ -1116,7 +1114,7 @@ function normalizeMatchPath(val) {
  */
 export function parseEvalTestResults(
   output,
-  { repo = '', failToPass = [], passToPass = [], exitCode = 0 } = {},
+  { repo = '', failToPass = [], passToPass = [], exitCode = 0, strictTestCoverage = false } = {},
 ) {
   const failToPassTargets = parseTestTargetList(failToPass);
   const passToPassTargets = parseTestTargetList(passToPass);
@@ -1343,6 +1341,9 @@ export function parseEvalTestResults(
     const exactRes = resolveEntriesOutcome(byNormExact.get(norm));
     if (exactRes !== 'missing') return exactRes;
 
+    // Strict pytest grading needs an observed exact parameter, not a passing sibling.
+    if (strictTestCoverage && /\.py::.+\[.+\]$/.test(target)) return 'missing';
+
     // 2. Django / unittest canonical label match
     const djangoLbl = djangoTestNodeToLabel(target);
     if (djangoLbl && (repo === 'django/django' || /\([^)]+\)/.test(target) || target.includes('::'))) {
@@ -1396,7 +1397,9 @@ export function parseEvalTestResults(
     failToPassTotal > 0
       ? failToPassPassed === failToPassTotal &&
         passToPassFailed === 0 &&
-        (exitCode === 0 || (passedNames.size > 0 && failedNames.size === 0))
+        (strictTestCoverage
+          ? exitCode === 0 && passToPassPassed === passToPassTotal
+          : exitCode === 0 || (passedNames.size > 0 && failedNames.size === 0))
       : exitCode === 0 && failedNames.size === 0;
 
   return {
@@ -1510,6 +1513,7 @@ export async function evaluateSweBenchPredictions({
   outputPath = null,
   onInstanceDone = null,
   onFailedTestOutput = null,
+  strictTestCoverage = process.env.SWEBENCH_REQUIRE_COMPLETE_GRADING === '1',
   logger = console,
 } = {}) {
   if (!Array.isArray(instances)) {
@@ -1626,6 +1630,9 @@ export async function evaluateSweBenchPredictions({
         const targets = [...fail, ...pass];
         const short = targets.filter(isTruncatedPytestTarget);
         if (short.length > 0) {
+          if (process.env.SWEBENCH_USE_VERIFIED_TEST_PLAN === '1') {
+            throw new Error('Reference-verified test plan still has truncated pytest IDs');
+          }
           const files = dedupePreserveOrder(short.map(target => target.split('::')[0]));
           let collection = '';
           for (const cmd of chunkCommands('pytest --collect-only -q --color=no', files, MAX_TARGETS_PER_PYTEST_CMD)) {
@@ -1633,8 +1640,11 @@ export async function evaluateSweBenchPredictions({
             if (res?.timedOut || res?.exitCode !== 0) throw new Error('Pytest target collection failed while restoring published IDs');
             collection += String(res.stdout ?? '') + '\n';
           }
-          const expanded = resolveTruncatedPytestTargets(targets, collection);
-          gradingInstance = { ...instance, FAIL_TO_PASS: expanded.slice(0, fail.length), PASS_TO_PASS: expanded.slice(fail.length) };
+          const expandedFail = resolveTruncatedPytestTargets(fail, collection);
+          const expandedPass = resolveTruncatedPytestTargets(pass, collection, { allowMultiple: strictTestCoverage });
+          const failSet = new Set(expandedFail);
+          if (expandedPass.some(id => failSet.has(id))) throw new Error('Reference pytest plan has ambiguous F2P/P2P overlap');
+          gradingInstance = { ...instance, FAIL_TO_PASS: expandedFail, PASS_TO_PASS: expandedPass };
         }
       }
       const { framework, commands, failToPassTargets, passToPassTargets } =
@@ -1658,6 +1668,7 @@ export async function evaluateSweBenchPredictions({
         failToPass: failToPassTargets,
         passToPass: passToPassTargets,
         exitCode: combinedExitCode,
+        strictTestCoverage,
       });
 
       if ((!parsed.resolved || combinedExitCode !== 0 || parsed.passToPassPassed !== parsed.passToPassTotal)
@@ -1671,6 +1682,7 @@ export async function evaluateSweBenchPredictions({
         repo: String(instance.repo ?? ''),
         framework,
         commands,
+        ...(strictTestCoverage && gradingInstance !== instance ? { referenceTestPlan: { failToPassTargets, passToPassTargets } } : {}),
         exitCode: combinedExitCode,
         resolved: parsed.resolved,
         reason: parsed.reason,

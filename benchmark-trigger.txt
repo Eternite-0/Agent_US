@@ -1,2 +1,2 @@
 mode=preflight-50
-Verify exact pytest parameter identifiers and duplicate SymPy names without changing the 50-task cohort.
+Verify fixed complete pytest parameter plans from isolated reference testbeds, no provider.

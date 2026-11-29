@@ -493,6 +493,8 @@ jobs:
           if [ "$INPUT_COHORT" = functional-50 ]; then
             DATASET_ARGS=(--dataset "$RUNNER_TEMP/dsh-functional-50.jsonl")
             test -s "$RUNNER_TEMP/dsh-functional-50.jsonl"
+            export SWEBENCH_REQUIRE_COMPLETE_GRADING=1
+            export SWEBENCH_USE_VERIFIED_TEST_PLAN=1
           fi
           ARGS=(
             backend/scripts/benchmark-swebench.mjs

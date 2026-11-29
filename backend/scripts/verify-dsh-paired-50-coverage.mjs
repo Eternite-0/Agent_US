@@ -22,6 +22,12 @@ for (const arm of ['dsh_original','dsh_aci']) {
     assert.equal(Buffer.byteLength(patch.model_patch,'utf8'),tele.patchBytes,`${tag}: patch mismatch`);
     assert.ok(typeof grade.resolved==='boolean' && tele.resolved===grade.resolved && tele.evalReason===grade.reason,`${tag}: grade missing/mismatch`);
     assert.ok(['resolved','failed_tests','empty_patch','patch_apply_failed'].includes(grade.reason),`${tag}: invalid grading environment: ${grade.reason}`);
+    if (grade.resolved) {
+      assert.ok(grade.exitCode === 0 && Number.isSafeInteger(grade.failToPassTotal) && grade.failToPassTotal > 0
+        && Number.isSafeInteger(grade.passToPassTotal) && grade.passToPassTotal >= 0
+        && grade.failToPassPassed === grade.failToPassTotal && grade.passToPassPassed === grade.passToPassTotal,
+      `${tag}: positive verdict without complete declared test passes`);
+    }
     assert.ok(tele.providerRequests>0 && tele.providerUsageEvidence?.length===tele.providerRequests
       && tele.providerUsageEvidence.some(r=>r.statusCode>=200&&r.statusCode<300&&r.inputTokens>0),`${tag}: upstream evidence unavailable`);
   }

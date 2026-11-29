@@ -455,6 +455,16 @@ describe('SWE-bench Dataset Fetcher, Stratified Sampler & Evaluator (WP4 + WP5)'
     ]);
   });
 
+  test('strict evaluator rejects an unobserved regression even when pytest exits zero', () => {
+    const options = {repo:'matplotlib/matplotlib',failToPass:['tests/test_x.py::test_fix'],
+      passToPass:['tests/test_x.py::test_ok','tests/test_x.py::test_missing'],strictTestCoverage:true};
+    const short = 'PASSED tests/test_x.py::test_fix\nPASSED tests/test_x.py::test_ok\n';
+    const full = short + 'PASSED tests/test_x.py::test_missing\n';
+    assert.equal(parseEvalTestResults(short,options).resolved,false);
+    assert.equal(parseEvalTestResults(full,options).resolved,true);
+    assert.equal(parseEvalTestResults(full,{...options,exitCode:4}).resolved,false);
+  });
+
   test('grades all observed SymPy implementations of an unqualified duplicate name', () => {
     const setup = {repo:'sympy/sympy',failToPass:['test_fresh'],passToPass:['test_same'],exitCode:0};
     const before = 'sympy/matrices/tests/test_normalforms.py[2]\ntest_fresh ... ok\ntest_same ... ok\n'
@@ -473,8 +483,16 @@ describe('SWE-bench Dataset Fetcher, Stratified Sampler & Evaluator (WP4 + WP5)'
     assert.deepEqual(resolveTruncatedPytestTargets([target,'tests/test_fig.py::test_other'], [
       completed, 'tests/test_fig.py::test_name[type-error-two words]', '2 tests collected',
     ].join('\n')), [completed,'tests/test_fig.py::test_other']);
-    assert.throws(() => resolveTruncatedPytestTargets([target], completed+'\n'+target+' other]'),/unique/);
-    assert.throws(() => resolveTruncatedPytestTargets([target], 'no match'),/unique/);
+    const sibling = target+' other]';
+    assert.throws(() => resolveTruncatedPytestTargets([target], completed+'\n'+sibling),/matches=2/);
+    assert.throws(() => resolveTruncatedPytestTargets([target], 'no match', {allowMultiple:true}),/matches=0/);
+    assert.deepEqual(resolveTruncatedPytestTargets([target, sibling], completed+'\n'+sibling,
+      {allowMultiple:true}), [completed, sibling]);
+    const exact = parseEvalTestResults('PASSED '+completed, {
+      repo:'matplotlib/matplotlib', failToPass:[completed], passToPass:[sibling], strictTestCoverage:true,
+    });
+    assert.equal(exact.passToPassPassed, 0);
+    assert.equal(exact.resolved, false);
   });
 
   test('Sphinx 8721 runs all four targets in fresh pytest processes', () => {
