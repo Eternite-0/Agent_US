@@ -1,2 +1,2 @@
 mode=preflight-50
-Collect strict reference diagnostics for collection errors and incomplete declarations; no model calls.
+Verify exact pytest parameter identifiers and duplicate SymPy names without changing the 50-task cohort.

@@ -986,6 +986,30 @@ function chunkCommands(prefix, targets, maxItemsPerCmd) {
   return commands;
 }
 
+// Some published pytest metadata contains only the whitespace-delimited
+// beginning of a parameterized node ID. Recover the exact ID from the same
+// container and test revision, only if there is one unambiguous match.
+export function isTruncatedPytestTarget(value) {
+  const target = String(value ?? '');
+  return target.includes('::') && target.includes('[') && !target.endsWith(']');
+}
+
+export function resolveTruncatedPytestTargets(targets, collection) {
+  const full = [...new Set(String(collection ?? '').replace(ANSI_ESCAPE_RE, '')
+    .split(/\r?\n/).map(line => line.trim())
+    .filter(line => /^[^ :]+\.py::.+\]$/.test(line)))];
+  const map = new Map();
+  for (const target of targets) {
+    if (!isTruncatedPytestTarget(target)) continue;
+    const matches = full.filter(id => id.startsWith(target) && /\s/.test(id[target.length] ?? ''));
+    if (matches.length !== 1 || map.has(matches[0])) {
+      throw new Error(`Unable to resolve a unique collected pytest ID for ${target} (matches=${matches.length})`);
+    }
+    map.set(matches[0], target);
+  }
+  return targets.map(target => [...map].find(([, short]) => short === target)?.[0] ?? target);
+}
+
 /**
  * Builds official framework-specific evaluation commands for a SWE-bench instance.
  */
@@ -1309,6 +1333,13 @@ export function parseEvalTestResults(
     if (!norm) return 'missing';
 
     // 1. Exact match
+    // Older SymPy Verified metadata uses a bare test name even when two
+    // declared test files define it. Count it once only if every observed
+    // implementation passes; never pick whichever file reported last.
+    if (repo === 'sympy/sympy' && /^test_[A-Za-z0-9_]+$/.test(norm)) {
+      const outcome = resolveEntriesOutcome(byMethodName.get(norm));
+      if (outcome !== 'missing') return outcome;
+    }
     const exactRes = resolveEntriesOutcome(byNormExact.get(norm));
     if (exactRes !== 'missing') return exactRes;
 
@@ -1588,8 +1619,26 @@ export async function evaluateSweBenchPredictions({
       }
 
       // 3. Execute repo-specific evaluation commands and grade FAIL_TO_PASS + PASS_TO_PASS
+      let gradingInstance = instance;
+      if (instance.repo !== 'django/django' && instance.repo !== 'sympy/sympy') {
+        const fail = parseTestTargetList(instance.FAIL_TO_PASS ?? instance.fail_to_pass);
+        const pass = parseTestTargetList(instance.PASS_TO_PASS ?? instance.pass_to_pass);
+        const targets = [...fail, ...pass];
+        const short = targets.filter(isTruncatedPytestTarget);
+        if (short.length > 0) {
+          const files = dedupePreserveOrder(short.map(target => target.split('::')[0]));
+          let collection = '';
+          for (const cmd of chunkCommands('pytest --collect-only -q --color=no', files, MAX_TARGETS_PER_PYTEST_CMD)) {
+            const res = await session.exec(cmd, { skipAntiCheatGuard: true });
+            if (res?.timedOut || res?.exitCode !== 0) throw new Error('Pytest target collection failed while restoring published IDs');
+            collection += String(res.stdout ?? '') + '\n';
+          }
+          const expanded = resolveTruncatedPytestTargets(targets, collection);
+          gradingInstance = { ...instance, FAIL_TO_PASS: expanded.slice(0, fail.length), PASS_TO_PASS: expanded.slice(fail.length) };
+        }
+      }
       const { framework, commands, failToPassTargets, passToPassTargets } =
-        buildSweBenchEvalCommands(instance);
+        buildSweBenchEvalCommands(gradingInstance);
       const outputChunks = [];
       let combinedExitCode = 0;
 

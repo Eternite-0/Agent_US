@@ -9,6 +9,7 @@ import {
   SWEBENCH_HF_FULL_DATASET_ID,
   SWEBENCH_HF_MINI_DATASET_ID,
   buildSweBenchEvalCommands,
+  resolveTruncatedPytestTargets,
   computePairedResolutionMetrics,
   djangoTestNodeToLabel,
   evaluateSweBenchPredictions,
@@ -452,6 +453,28 @@ describe('SWE-bench Dataset Fetcher, Stratified Sampler & Evaluator (WP4 + WP5)'
     assert.deepEqual(djangoDocstringFallback.commands, [
       "./tests/runtests.py --verbosity 2 --parallel 1 'serializers'",
     ]);
+  });
+
+  test('grades all observed SymPy implementations of an unqualified duplicate name', () => {
+    const setup = {repo:'sympy/sympy',failToPass:['test_fresh'],passToPass:['test_same'],exitCode:0};
+    const before = 'sympy/matrices/tests/test_normalforms.py[2]\ntest_fresh ... ok\ntest_same ... ok\n'
+      + 'sympy/polys/matrices/tests/test_normalforms.py[1]\n';
+    const both = parseEvalTestResults(before + 'test_same ... ok',setup);
+    const oneBad = parseEvalTestResults(before + 'test_same ... F',{...setup,exitCode:1});
+    assert.equal(both.passToPassPassed,1);
+    assert.equal(both.resolved,true);
+    assert.equal(oneBad.passToPassFailed,1);
+    assert.equal(oneBad.resolved,false);
+  });
+
+  test('recovers a whitespace-truncated pytest parameter without matching a sibling', () => {
+    const target = 'tests/test_fig.py::test_name[type-error';
+    const completed = target + ' with spaces]';
+    assert.deepEqual(resolveTruncatedPytestTargets([target,'tests/test_fig.py::test_other'], [
+      completed, 'tests/test_fig.py::test_name[type-error-two words]', '2 tests collected',
+    ].join('\n')), [completed,'tests/test_fig.py::test_other']);
+    assert.throws(() => resolveTruncatedPytestTargets([target], completed+'\n'+target+' other]'),/unique/);
+    assert.throws(() => resolveTruncatedPytestTargets([target], 'no match'),/unique/);
   });
 
   test('Sphinx 8721 runs all four targets in fresh pytest processes', () => {
