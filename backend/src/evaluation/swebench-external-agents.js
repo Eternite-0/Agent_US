@@ -29,6 +29,7 @@ import { redactSecrets } from '../envelope.js';
 import { mergeUsageSnapshot, normalizeProviderUsage } from '../observability/prompt-cache.js';
 import { startDshTestbedBridge } from './dsh-testbed-bridge.js';
 import { createDshProgressTrace } from './dsh-progress-trace.js';
+import { openDshPatchCheckpoints } from './dsh-patch-checkpoints.js';
 import { analyzeCommand } from '../tools/command-analyzer.js';
 import { killProcessTree, sanitizeChildEnv } from '../tools/sandbox.js';
 import {
@@ -3119,6 +3120,7 @@ export async function runExternalSweBenchArm({
   arm,
   instance,
   workspaceRoot,
+  effectiveBaseCommit = instance?.base_commit,
   opts = {},
   liveConfig,
   sessionSandbox = null,
@@ -3143,19 +3145,30 @@ export async function runExternalSweBenchArm({
       ? Math.trunc(Number(opts.turnTimeoutMs))
       : 900_000;
 
+  const isDshPaired = normArm === 'dsh_original' || normArm === 'dsh_aci';
+  const checkpointRoot = isDshPaired
+    ? (runtimeDeps.dshCheckpointRoot ?? baseEnv.SWEBENCH_DSH_CHECKPOINT_DIR)
+    : null;
+  const checkpoints = checkpointRoot ? await openDshPatchCheckpoints({
+    workspaceRoot, artifactRoot: checkpointRoot, baseCommit: effectiveBaseCommit,
+  }) : null;
+  const upstream = liveConfig.fetchImpl ?? fetch;
+  let providerRequestIndex = 0;
   const proxy = new SweBenchMeteringProxy({
     targetModel,
     apiKey: liveConfig.apiKey ?? '',
     endpoint: liveConfig.endpoint,
     customHeaders: liveConfig.customHeaders ?? null,
     requestTimeoutMs: Math.min(timeoutMs, 300_000),
-    fetchImpl: liveConfig.fetchImpl ?? fetch,
+    fetchImpl: checkpoints ? async (...args) => {
+      await checkpoints.capture('before_provider_request', ++providerRequestIndex);
+      return upstream(...args);
+    } : upstream,
   });
 
   const started = performance.now();
   let shimInfo = null;
   let dshBridge = null;
-  const isDshPaired = normArm === 'dsh_original' || normArm === 'dsh_aci';
   try {
     await proxy.start();
     if (isDshPaired && containerMode) {
@@ -3197,6 +3210,8 @@ export async function runExternalSweBenchArm({
       outcome = await runMiniSweAgentArm(driverArgs);
     }
 
+    if (checkpoints) await checkpoints.capture('after_runtime');
+    const patchCheckpointEvidence = await checkpoints?.seal();
     return {
       status: outcome.status,
       error: outcome.error ?? null,
@@ -3211,6 +3226,7 @@ export async function runExternalSweBenchArm({
       stepBudgetExceeded: outcome.stepBudgetExceeded ?? null,
       testbedBridge: dshBridge?.snapshot() ?? null,
       ...(outcome.progressTrace ? { dshProgressTrace: outcome.progressTrace } : {}),
+      ...(patchCheckpointEvidence ? { dshPatchCheckpoints: patchCheckpointEvidence } : {}),
       metrics: {
         ...proxy.getMetrics(),
         providerRequests: Number(proxy.getMetrics().steps ?? 0) || 0,

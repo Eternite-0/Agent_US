@@ -1,2 +1,2 @@
 mode=preflight
-Verify the DSH lifecycle, budget, and redacted progress trace on a deterministic loopback fixture. No paid model requests.
+Verify the DSH checkpoint survives a deterministic tracked-file revert through Docker. No paid model requests.

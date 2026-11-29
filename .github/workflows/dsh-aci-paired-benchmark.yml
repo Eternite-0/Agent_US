@@ -437,6 +437,9 @@ jobs:
           OUT="/tmp/dsh-aci-out/shard-$SHARD_INDEX/profile-evidence"
           mkdir -p "$OUT"
           node backend/scripts/preflight-dsh-paired.mjs "$OUT/dsh-docker-preflight.json" --docker
+          if [ "${{ needs.prepare-matrix.outputs.live }}" = 'false' ]; then
+            node backend/scripts/preflight-dsh-paired.mjs "$OUT/dsh-checkpoint-preflight.json" --checkpoint-docker
+          fi
 
       - name: Verify assigned testbeds with published reference patches
         if: ${{ !cancelled() }}
