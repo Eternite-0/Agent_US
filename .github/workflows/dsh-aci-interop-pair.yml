@@ -22,10 +22,16 @@ jobs:
     env:
       DSH_VERSION: 0.2.3-alpha.3
       ACI_PIN: 8ed2041e19c8de11564d47b7eb84975ab8439a08
-      DSH_HOME_RAW: ${{ runner.temp }}/dsh-interop-native
-      DSH_HOME_ACI: ${{ runner.temp }}/dsh-interop-aci
-      DSH_REPORT_DIR: ${{ runner.temp }}/dsh-interop-report
     steps:
+      - name: Set runner-local paths
+        shell: bash
+        run: |
+          {
+            echo "DSH_HOME_RAW=$RUNNER_TEMP/dsh-interop-native"
+            echo "DSH_HOME_ACI=$RUNNER_TEMP/dsh-interop-aci"
+            echo "DSH_REPORT_DIR=$RUNNER_TEMP/dsh-interop-report"
+          } >> "$GITHUB_ENV"
+
       - name: Check out the exact comparison script
         uses: actions/checkout@v4
         with:
@@ -93,6 +99,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: dsh-aci-interop-pair-${{ github.run_id }}
-          path: ${{ env.DSH_REPORT_DIR }}/
+          path: ${{ runner.temp }}/dsh-interop-report/
           if-no-files-found: warn
           retention-days: 14
