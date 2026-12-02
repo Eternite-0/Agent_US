@@ -1,0 +1,61 @@
+name: DSH native checkpoint late-binding study
+
+on:
+  push:
+    branches: [benchmark/dsh-aci-paired-20261129]
+    paths: [.github/workflows/dsh-late-binding.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dsh-late-binding-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  paired:
+    if: github.repository == 'Eternite-0/Agent_US' && github.ref == 'refs/heads/benchmark/dsh-aci-paired-20261129'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - name: Freeze toolchain and fixture manifests
+        run: |
+          set -euo pipefail
+          npm install --global --no-audit --no-fund pnpm@11.28.5 @deepseek-ai/dsh@0.2.3-alpha.3
+          mkdir -p "$RUNNER_TEMP/late-binding"
+          printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/late-binding/commit.txt"
+          dsh --version > "$RUNNER_TEMP/late-binding/dsh-version.txt"
+          for split in dev confirm; do
+            python3 backend/scripts/dsh-late-binding-fixtures.py build --split "$split" "$RUNNER_TEMP/late-binding-fixtures-$split"
+            ( cd "$RUNNER_TEMP/late-binding-fixtures-$split" && sha256sum prefixes.jsonl reveal.jsonl oracle.jsonl ) > "$RUNNER_TEMP/late-binding/fixtures-$split.sha256"
+          done
+      - name: Verify native checkpoint, archive lookup and negative control offline
+        run: |
+          FIXTURES="$RUNNER_TEMP/late-binding-fixtures-dev" REPORT="$RUNNER_TEMP/late-binding" node backend/scripts/dsh-late-binding.mjs --offline
+      - name: Real two-case checkpoint and continuation gate
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          SWEBENCH_API_KEY: ${{ secrets.SWEBENCH_API_KEY }}
+          SWEBENCH_ENDPOINT: ${{ secrets.SWEBENCH_ENDPOINT }}
+        run: |
+          FIXTURES="$RUNNER_TEMP/late-binding-fixtures-dev" REPORT="$RUNNER_TEMP/late-binding" node backend/scripts/dsh-late-binding.mjs
+      - name: Run the frozen 48-case confirmation set
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          SWEBENCH_API_KEY: ${{ secrets.SWEBENCH_API_KEY }}
+          SWEBENCH_ENDPOINT: ${{ secrets.SWEBENCH_ENDPOINT }}
+        run: |
+          FIXTURES="$RUNNER_TEMP/late-binding-fixtures-confirm" REPORT="$RUNNER_TEMP/late-binding" node backend/scripts/dsh-late-binding.mjs --confirm
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-late-binding-${{ github.run_id }}
+          path: ${{ runner.temp }}/late-binding/
+          if-no-files-found: warn
+          retention-days: 21
