@@ -1,0 +1,97 @@
+name: DSH ACI long-context paired five
+
+on:
+  push:
+    branches: [benchmark/dsh-aci-paired-20261129]
+    paths:
+      - .github/workflows/dsh-aci-long5.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dsh-aci-long5-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  interop:
+    if: github.repository == 'Eternite-0/Agent_US' && github.ref == 'refs/heads/benchmark/dsh-aci-paired-20261129'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      DSH_VERSION: 0.2.3-alpha.3
+      ACI_PIN: 8ed2041e19c8de11564d47b7eb84975ab8439a08
+    steps:
+      - name: Set runner-local paths
+        shell: bash
+        run: |
+          {
+            echo "DSH_HOME_RAW=$RUNNER_TEMP/dsh-long5-native"
+            echo "DSH_HOME_ACI=$RUNNER_TEMP/dsh-long5-aci"
+            echo "DSH_REPORT_DIR=$RUNNER_TEMP/dsh-long5-report"
+          } >> "$GITHUB_ENV"
+
+      - name: Check out the exact comparison script
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Check out the pinned ACI patch
+        uses: actions/checkout@v4
+        with:
+          repository: Eternite-0/dsh-plugin-aci
+          ref: 8ed2041e19c8de11564d47b7eb84975ab8439a08
+          path: .aci-plugin
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+
+      - name: Build pinned packages and create isolated profiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C .aci-plugin rev-parse HEAD)" = "$ACI_PIN"
+          mkdir -p "$RUNNER_TEMP/aci-pack" "$DSH_REPORT_DIR"
+          npm install --global --no-audit --no-fund pnpm@11.28.5 "@deepseek-ai/dsh@$DSH_VERSION"
+          dsh --version | tee "$DSH_REPORT_DIR/dsh-version.txt"
+          printf 'agent_us=%s\naci=%s\n' "$GITHUB_SHA" "$ACI_PIN" > "$DSH_REPORT_DIR/commits.txt"
+          (
+            cd .aci-plugin
+            npm ci --ignore-scripts
+            npm run build
+            npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/aci-pack"
+          )
+          tarball="$(find "$RUNNER_TEMP/aci-pack" -type f -name '*.tgz' -print -quit)"
+          test -s "$tarball"
+          sha256sum "$tarball" | cut -d' ' -f1 > "$DSH_REPORT_DIR/aci-tarball.sha256"
+          DSH_HOME="$DSH_HOME_RAW" dsh --profile headless --help >/dev/null
+          DSH_HOME="$DSH_HOME_ACI" dsh plugin --profile headless add "$tarball"
+          DSH_HOME="$DSH_HOME_ACI" pnpm --dir "$DSH_HOME_ACI/profiles/headless" exec dsh-aci use-preset standard-aci --profile headless --dsh-home "$DSH_HOME_ACI"
+          DSH_HOME="$DSH_HOME_RAW" dsh --profile headless --dump-config > "$RUNNER_TEMP/interop-native.yml"
+          DSH_HOME="$DSH_HOME_ACI" dsh --profile headless --dump-config > "$RUNNER_TEMP/interop-aci.yml"
+          ! grep -q 'aci-governance' "$RUNNER_TEMP/interop-native.yml"
+          grep -q 'aci-governance' "$RUNNER_TEMP/interop-aci.yml"
+
+      - name: Offline read, fold and recall preflight for all five pairs
+        run: node backend/scripts/dsh-aci-long5.mjs --offline
+
+      - name: Run five bounded live paired tasks
+        env:
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          SWEBENCH_API_KEY: ${{ secrets.SWEBENCH_API_KEY }}
+          SWEBENCH_ENDPOINT: ${{ secrets.SWEBENCH_ENDPOINT }}
+        run: node backend/scripts/dsh-aci-long5.mjs
+
+      - name: Upload reproducible sanitized evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsh-aci-long5-${{ github.run_id }}
+          path: ${{ runner.temp }}/dsh-long5-report/
+          if-no-files-found: warn
+          retention-days: 14
+
