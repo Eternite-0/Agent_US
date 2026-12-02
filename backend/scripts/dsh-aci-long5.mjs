@@ -5,7 +5,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve, basename } from 'node:path';
 
 const offline = process.argv.includes('--offline');
 const reportDir = process.env.DSH_REPORT_DIR;
@@ -21,6 +21,7 @@ const DOCS = 6;
 const LINES = 300;
 const REPORT_LINE = 179;
 const selected = Number(process.env.LONG5_CASE ?? 0);
+const skipFirst = process.env.LONG5_SKIP_FIRST === '1';
 assert(Number.isInteger(selected) && selected >= 0 && selected <= 5, 'Invalid case selection');
 const report = { route, model, offline, maxRequestsPerArm: MAX_REQUESTS, contextWindows: [196608, 131072], fixture: 'synthetic multi-document context workloads', cases: [] };
 await mkdir(reportDir, { recursive: true });
@@ -35,7 +36,7 @@ async function save() {
       requests: requests.length, input: sum('input'), output: sum('output'), cacheHit: sum('cacheHit'), cacheMiss: sum('cacheMiss') };
   }
   report.aggregates = aggregates;
-  await writeFile(join(reportDir, offline ? 'long5-offline.json' : 'long5-live.json'), JSON.stringify(report, null, 2) + '\n');
+  await writeFile(join(reportDir, offline ? 'long5-offline.json' : selected === 1 ? 'long5-canary.json' : 'long5-live.json'), JSON.stringify(report, null, 2) + '\n');
 }
 let target;
 if (!offline) {
@@ -107,7 +108,7 @@ function fixtureStream(body, data) {
     const ref = refs.find(x=>!recovered.has(x));
     if (reads < DOCS || ref) {
       const name = reads < DOCS ? 'read' : 'aci_expand';
-      const args = name === 'read' ? {file_path: fileName(reads), limit: LINES} : {ref,startLine:REPORT_LINE,endLine:REPORT_LINE+6};
+      const args = name === 'read' ? {file_path: './'+fileName(reads), limit: String(LINES), offset: '1'} : {ref,startLine:REPORT_LINE,endLine:REPORT_LINE+6};
       delta = { tool_calls:[{ index:0,id:'test-'+randomBytes(8).toString('hex'),type:'function',
         function:{name,arguments:JSON.stringify(args)} }] };
       finish = 'tool_calls';
@@ -116,7 +117,6 @@ function fixtureStream(body, data) {
   const frame = (choices, usage) => 'data: ' + JSON.stringify({ id: 'ci-fixture', object: 'chat.completion.chunk',
     created: 0, model, choices, ...(usage ? { usage } : {}) }) + '\n\n';
   const u = { prompt_tokens: 12, completion_tokens: 3, prompt_cache_hit_tokens: 5, prompt_cache_miss_tokens: 7 };
-  data.http = 200; data.complete = true; data.usage = usageOf(u);
   return frame([{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: null }])
     + frame([{ index: 0, delta: {}, finish_reason: finish }]) + frame([], u) + 'data: [DONE]\n\n';
 }
@@ -151,8 +151,7 @@ const server = createServer(async (req, res) => {
     if (direct) body.thinking = { type: 'disabled' };
     if (Array.isArray(body.tools)) body.tools = body.tools.filter(t => ['read', 'aci_expand'].includes(t.function?.name));
     delete body.tool_choice;
-    if (offline) { res.writeHead(200, { 'content-type': 'text/event-stream' }).end(fixtureStream(body, item)); return; }
-    const upstream = await fetch(target, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(115_000),
+    const upstream = offline ? new Response(fixtureStream(body, item)) : await fetch(target, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(115_000),
       headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key }, body: JSON.stringify(body) });
     item.http = upstream.status;
     if (!upstream.ok || !upstream.body) {
@@ -187,10 +186,13 @@ const server = createServer(async (req, res) => {
           if (finish) item.finish = finish;
           for (const choice of frame.choices??[]) {
             for (const c of choice.delta?.tool_calls??[]) {
-              const k=choice.index+':'+c.index;
+              const k=(choice.index??0)+':'+(c.index??0);
               const old=calls.get(k)??{name:'',args:''};
-              old.name+=c.function?.name??'';
-              old.args+=c.function?.arguments??'';
+              const name=c.function?.name;
+              if (typeof name==='string' && name!==old.name) old.name=name.startsWith(old.name)?name:old.name+name;
+              const args=c.function?.arguments;
+              if (typeof args==='string') old.args=args.startsWith('{')&&args.startsWith(old.args)?args:old.args+args;
+              else if (args && typeof args==='object') old.args=JSON.stringify(args);
               calls.set(k,old);
             }
           }
@@ -198,24 +200,60 @@ const server = createServer(async (req, res) => {
       }
       if (frame.length > 200_000) throw Error('Oversized SSE frame');
     }
-    for(const c of calls.values()) {
-      let args;
-      try { args=JSON.parse(c.args); } catch { args=null; }
-      const allowed=approved.has(c.name)&& args && (c.name==='read'
-        ? Array.from({length:DOCS},(_,i)=>fileName(i)).includes(args.file_path)
-          && Object.keys(args).every(k=>['file_path','offset','limit'].includes(k))
-          && (args.offset==null||(Number.isInteger(args.offset)&&args.offset>=0&&args.offset<=LINES))
-          && (args.limit==null||(Number.isInteger(args.limit)&&args.limit>=1&&args.limit<=LINES))
-        : c.name==='aci_expand'&&availableRefs.has(args.ref)
-          && Object.keys(args).every(k=>['ref','startLine','endLine'].includes(k)));
-      if(!allowed) {
+    const knownNames = Array.from({length:DOCS},(_,i)=>fileName(i));
+    const number = (x,d) => x==null ? d : typeof x==='string'&&/^\d+$/.test(x) ? Number(x) : x;
+    const normalized = new Map();
+    for(const [index,c] of calls) {
+      let a;
+      try { a=JSON.parse(c.args); } catch { a=null; }
+      let safe = null;
+      const name = c.name;
+      if (approved.has(name)&&a&&typeof a==='object'&&!Array.isArray(a)) {
+        if (name==='read') {
+          const f=a.file_path??a.path;
+          const full=typeof f==='string'&&f.length<2048?resolve(fixture,f):null;
+          const base=full&&basename(full);
+          const offset = number(a.offset,1);
+          const limit = number(a.limit,LINES);
+          if (knownNames.includes(base)&&full===join(fixture,base)
+              &&Number.isInteger(offset)&&offset>=0&&offset<=LINES
+              &&Number.isInteger(limit)&&limit>=1&&limit<=LINES) safe={file_path:base, offset:Math.max(1,offset), limit};
+        } else if (name==='aci_expand') {
+          const ref=a.ref;
+          const startLine=number(a.startLine,REPORT_LINE), endLine=number(a.endLine,REPORT_LINE+6);
+          if (availableRefs.has(ref)&&Number.isInteger(startLine)&&Number.isInteger(endLine)
+              &&startLine>=1&&endLine>=startLine&&endLine<=LINES+6) safe={ref,startLine,endLine};
+        }
+      }
+      if (!safe) {
         item.toolGuardRejected=true;
+        item.toolGuardReason=!approved.has(name)?'unexpected tool':!a?'invalid streamed arguments':'path, reference or window outside fixture';
+        item.toolGuardShape={recognizedName:['read','aci_expand'].includes(name)?name:null,
+          pathField:typeof(a?.file_path??a?.path),limitField:typeof a?.limit};
         res.writeHead(422,{'content-type':'application/json'}).end(JSON.stringify({error:{message:'Requested tool or file is outside fixture'}}));
         return;
       }
+      normalized.set(index,{name,arguments:JSON.stringify(safe)});
     }
     if(!item.complete) throw Error('Incomplete provider stream');
-    res.writeHead(upstream.status, { 'content-type': 'text/event-stream' }).end(Buffer.concat(buffered));
+    const raw=Buffer.concat(buffered);
+    const sent=new Set();
+    const wire=normalized.size===0?raw:raw.toString('utf8').split('\n').map(line=>{
+      if(!line.startsWith('data:')||line.trimEnd()==='data: [DONE]') return line;
+      const payload=JSON.parse(line.slice(5));
+      for(const choice of payload.choices??[]) {
+        if(!choice.delta?.tool_calls) continue;
+        choice.delta.tool_calls=choice.delta.tool_calls.flatMap(c=>{
+          const k=(choice.index??0)+':'+(c.index??0);
+          if(sent.has(k)) return [];
+          sent.add(k);
+          return [{...c,index:c.index??0,function:normalized.get(k)}];
+        });
+        if(!choice.delta.tool_calls.length)delete choice.delta.tool_calls;
+      }
+      return 'data: '+JSON.stringify(payload);
+    }).join('\n');
+    res.writeHead(upstream.status, { 'content-type': 'text/event-stream' }).end(wire);
   } catch {
     if (!res.headersSent) res.writeHead(502);
     res.end();
@@ -255,7 +293,7 @@ try {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   for (const [j, stimulus] of stimuli.entries()) {
-    if (selected && selected !== j+1) continue;
+    if ((selected && selected !== j+1) || (skipFirst&&j===0)) continue;
     const rows = records(stimulus);
     assert.equal(new Set(rows.map(r=>r.code)).size,DOCS);
     const order = j % 2 ? ['aci','native'] : ['native','aci'];
@@ -320,6 +358,14 @@ try {
   console.log(JSON.stringify({offline,route,model,aggregates:report.aggregates,cases:report.cases.map(c=>({id:c.id,arms:Object.fromEntries(Object.entries(c.arms).map(([name,{requests,...a}])=>[name,a]))}))}));
 }
 if (offline && (!report.cases.length || report.cases.some(c => !c.arms.aci?.success || !(c.arms.native?.fullReadsValid || (c.window===131072 && c.arms.native?.maxProviderFullDocs>=5)) || !c.arms.native?.exactAnswer))) process.exitCode = 1;
-if (!offline && (report.cases.length !== (selected ? 1 : 5) || report.cases.some(c=>Object.keys(c.arms).length!==2)
+if (!offline && (report.cases.length !== (selected ? 1 : skipFirst ? 4 : 5) || report.cases.some(c=>Object.keys(c.arms).length!==2)
   || !report.cases.some(c=>c.arms.native.meteredTaskResponses>0&&c.arms.aci.meteredTaskResponses>0))) process.exitCode=1;
 
+
+if (!offline&&selected===1) {
+  const a=report.cases[0]?.arms;
+  const valid=a?.native?.peakPromptTokens>=40000 && a.native.maxProviderFullDocs>=4 &&
+    a?.aci?.foldCount>=4 && a.aci.expandCalls>=1 && a.aci.recoveredEvidenceCount>=1 &&
+    ['native','aci'].every(k=>a[k].meteredTaskResponses>0&&!a[k].requests.some(x=>x.toolGuardRejected));
+  if(!valid) process.exitCode=1;
+}

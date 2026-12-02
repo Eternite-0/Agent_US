@@ -79,8 +79,17 @@ jobs:
       - name: Offline read, fold and recall preflight for all five pairs
         run: node backend/scripts/dsh-aci-long5.mjs --offline
 
-      - name: Run five bounded live paired tasks
+      - name: Run the first real pair and gate on long-context tool execution
         env:
+          LONG5_CASE: 1
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          SWEBENCH_API_KEY: ${{ secrets.SWEBENCH_API_KEY }}
+          SWEBENCH_ENDPOINT: ${{ secrets.SWEBENCH_ENDPOINT }}
+        run: node backend/scripts/dsh-aci-long5.mjs
+
+      - name: Run the remaining four pairs
+        env:
+          LONG5_SKIP_FIRST: 1
           DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
           SWEBENCH_API_KEY: ${{ secrets.SWEBENCH_API_KEY }}
           SWEBENCH_ENDPOINT: ${{ secrets.SWEBENCH_ENDPOINT }}
