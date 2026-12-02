@@ -9,6 +9,7 @@ import { tmpdir } from 'node:os'
 
 const offline=process.argv.includes('--offline')
 const mode=process.argv.includes('--confirm')?'confirm':'dev'
+const retryDev=process.argv.includes('--retry-dev')
 const base=process.env.FIXTURES
 const out=process.env.REPORT
 assert(base&&out)
@@ -160,8 +161,9 @@ async function checkpoint(t,report) {
       if(phase==='checkpoint'&&summarizer){
         if(report.summaryRequests.length)throw Error('unexpected repeated summary request')
         // The post-boundary question has not been opened and is never used here.
-        const generated=await provid(envelope(messages,{max:2600}),report.summaryRequests,'native-summary')
-        assert(['stop','length'].includes(generated.finish)&&generated.content.trim().length>=20&&generated.calls.length===0,'summary content missing')
+        const generated=await provid(envelope(messages,{max:6500}),report.summaryRequests,'native-summary')
+        assert(generated.finish==='stop'&&generated.content.trim().length>=20&&generated.calls.length===0,
+          'native summary unavailable: '+generated.finish)
         generatedText=generated.content.trim()
         report.summaryOutputSha256=sha(generated.content)
         res.writeHead(200,{'content-type':'text/event-stream'}).end(generated.raw);return
@@ -270,8 +272,8 @@ async function evaluate(t) {
     arms:Object.fromEntries(Object.entries(report.arms).map(([a,v])=>[a,{valid:v.valid,correct:v.correct,error:v.error}]))}))
   return report
 }
-const picked=mode==='dev'?ts.filter((_,i)=>i===0||i===13):ts
-assert(picked.length===(mode==='dev'?2:48),'unexpected number of cases')
+const picked=mode==='dev'?ts.filter((_,i)=>i===0||(!retryDev&&i===13)):ts
+assert(picked.length===(mode==='dev'?(retryDev?1:2):48),'unexpected number of cases')
 const totals=[]
 let next=0
 const workers=mode==='dev'?2:4
